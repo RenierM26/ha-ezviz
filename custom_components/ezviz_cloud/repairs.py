@@ -5,16 +5,19 @@ from typing import Any
 import probatio
 
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN
+from .runtime import EzvizConfigEntry
 
 
 @callback
-def create_migration_issue(hass: HomeAssistant, entry: ConfigEntry, key: str) -> None:
+def create_migration_issue(
+    hass: HomeAssistant, entry: EzvizConfigEntry, key: str
+) -> None:
     """Give the user corrective instructions and a safe explicit retry."""
     ir.async_create_issue(
         hass,
@@ -29,7 +32,7 @@ def create_migration_issue(hass: HomeAssistant, entry: ConfigEntry, key: str) ->
 
 
 @callback
-def clear_migration_issue(hass: HomeAssistant, entry: ConfigEntry) -> None:
+def clear_migration_issue(hass: HomeAssistant, entry: EzvizConfigEntry) -> None:
     """Remove the issue after a successful migration."""
     ir.async_delete_issue(hass, DOMAIN, f"migration_{entry.entry_id}")
 

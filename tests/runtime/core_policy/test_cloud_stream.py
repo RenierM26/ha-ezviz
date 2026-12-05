@@ -52,6 +52,37 @@ integration = test_camera_channels.integration
 _LOOPBACK_CONNECT = socket.socket.connect
 
 
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_cleanup_retries_release_executor_between_attempts(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, cancel: bool
+) -> None:
+    """The same reader is retried after async backoff, never inside a worker loop."""
+    reader = Mock()
+    reader.close.side_effect = [cloud_stream.LiveStreamShutdownTimeout("retry"), None]
+    retry_started = asyncio.Event()
+    retry_allowed = asyncio.Event()
+
+    async def backoff(delay: float) -> None:
+        assert delay == cloud_stream._CLEANUP_RETRY_DELAY
+        retry_started.set()
+        await retry_allowed.wait()
+
+    monkeypatch.setattr(cloud_stream, "sleep", backoff)
+    cleanup = asyncio.create_task(cloud_stream._async_close_reader(hass, reader))
+    async with asyncio.timeout(5):
+        await retry_started.wait()
+        reader.close.assert_called_once()
+        if cancel:
+            cleanup.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await cleanup
+            reader.close.assert_called_once()
+        else:
+            retry_allowed.set()
+            await cleanup
+            assert reader.close.call_count == 2
+
+
 @pytest.mark.parametrize("change", ["save", "conflict", "missing", "stopping"])
 async def test_playback_option_preserves_rtsp_settings(
     hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, change: str

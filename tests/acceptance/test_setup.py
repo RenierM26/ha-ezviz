@@ -12,7 +12,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 from pyezvizapi import DeviceSnapshot, EzvizClient
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components import ezviz_cloud
 from custom_components.ezviz_cloud import config_flow, coordinator, mqtt
@@ -28,6 +27,7 @@ from homeassistant.config_entries import ConfigEntryState, current_entry
 from homeassistant.const import CONF_PASSWORD, CONF_TIMEOUT, CONF_TYPE, CONF_USERNAME
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.update_coordinator import UpdateFailed
+from tests.acceptance.helpers import AcceptanceEntry
 
 
 async def test_actual_config_flow_uses_credential_profile_and_full_token(hass, monkeypatch):
@@ -101,7 +101,7 @@ async def test_setup_restores_full_token_installs_callback_and_closes_after_unlo
     monkeypatch.setattr(hass.config_entries, "async_unload_platforms", AsyncMock(return_value=True))
     monkeypatch.setattr(hass, "http", MagicMock(), raising=False)
     monkeypatch.setattr(mqtt.EzvizMqttHandler, "async_start", MagicMock())
-    entry = MockConfigEntry(
+    entry = AcceptanceEntry(
         domain=DOMAIN,
         data={
             CONF_TYPE: ATTR_TYPE_CLOUD,
@@ -147,7 +147,7 @@ async def test_poll_timeout_and_close_keep_single_worker_and_reject_late_publish
         return func(*args)
 
     api = SimpleNamespace(poll_devices=lambda options: None, close_session=MagicMock())
-    entry = MockConfigEntry(domain=DOMAIN)
+    entry = AcceptanceEntry(domain=DOMAIN)
     entry.add_to_hass(hass)
     context = current_entry.set(entry)
     try:

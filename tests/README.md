@@ -11,10 +11,10 @@ isolation](../docs/behavioral-tests.md) for focused path/node-ID commands and li
 | --- | --- | --- | --- |
 | Standalone `tests/test_*.py` | `.venv-tools/bin/python tools/check.py standalone` | Small SDK/integration contracts and fake Store/worker failure controls without HA installed. | Real HA platform, storage, dispatcher or shutdown behavior. |
 | Native `tests/runtime` | `.venv/bin/python tools/check.py native` | Real HA core, registry, forms/HTTP resources, storage and ownership. Explicit pytest-asyncio only; SDK/device transport synthetic and network/DNS prohibited. | Live cloud, push delivery, cameras, physical action or installed devcontainer behavior. |
-| Acceptance `tests/acceptance` | Separate matching-plugin environment; `python tools/check.py acceptance` | Plugin-backed HA inventory/push/integration acceptance on HA 2026.10.4. | An independent unpatched native runtime or newer HA compatibility. |
+| Acceptance `tests/acceptance` | Separate test process; `python tools/check.py acceptance` | Real HA inventory/push/integration acceptance on HA 2026.11.3. | An independent unpatched native runtime or newer HA compatibility. |
 | Core policy | Core development environment; `python tools/check.py core --core /path/to/core --runtime-tests` | Actual Core production/test lint, strict Pylint, types, translation generation, scoped hassfest and native runtime on that checkout. | Built-in/custom EZVIZ coexistence or live deployment. |
 
-Published-version native CI qualifies HA 2026.10.4 and 2026.11.0. Core dev remains
+Published-version native CI qualifies HA 2026.11.3 and 2026.12.0. Core dev remains
 a separate moving-policy gate with its own pinned tools. Fast repository checks
 use `requirements/tooling.txt`; do not force those versions into Core's environment.
 

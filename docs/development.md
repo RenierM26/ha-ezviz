@@ -1,6 +1,6 @@
 # Development and checks
 
-The development and CI profiles use the published
+The standard development and CI profiles use the published
 [`pyezvizapi` 2.8.0 wheel](https://pypi.org/project/pyezvizapi/2.8.0/), pinned in
 [`requirements/sdk.txt`](../requirements/sdk.txt). See
 [multi-lens qualification](multi-lens.md#qualification-limits).
@@ -20,15 +20,18 @@ python3.14 tools/bootstrap.py
 | Environment | Profile | Purpose |
 | --- | --- | --- |
 | `.venv-tools` | `requirements/lint.txt` | Pinned Ruff/mypy/pytest/stubs and published SDK; no HA installation or HA test plugin. |
-| `.venv` | `requirements/dev.txt` | HA 2026.10.4, published SDK, native requirements and debugpy; no custom-component pytest plugin. |
-| Separate acceptance venv | `tests/acceptance/requirements.txt` plus `requirements/sdk.txt` | HA plugin and its matching runtime. Never install into `.venv`. |
+| `.venv` | `requirements/dev.txt` | HA 2026.11.3, published SDK, native requirements and debugpy; no custom-component pytest plugin. |
+| Separate acceptance venv | `requirements/dev.txt` plus `requirements/sdk.txt` | Same dependencies as the native profile; run separately. |
 | Separate Core venv | [Core setup](core-development-checks.md) plus `requirements/sdk.txt` | Core's own requirements/tool pins and actual lint plugins. |
 
-`requirements/sdk.txt` is the exact published SDK version shared by CI and the
-local profiles; the distributable manifest keeps its minimum requirement. Every
-check profile rejects a mismatch between that minimum, the qualification pin and
-the installed SDK, rather than silently testing a newer dependency. Fast
-tooling pins are shared by local/editor setup and fast CI. This is **not** a full
+By default, checks require the installed SDK to match the exact pin in
+[`requirements/sdk.txt`](../requirements/sdk.txt) and verify that the pin matches
+the manifest minimum. The `native` and `acceptance` checks with `--sdk-candidate`
+instead require the exact pin in
+[`requirements/sdk-candidate.txt`](../requirements/sdk-candidate.txt), without
+requiring it to match the manifest minimum.
+
+Fast tooling pins are shared by local/editor setup and fast CI. This is **not** a full
 transitive dependency lock: HA/Core retain ownership of their dependency sets.
 When upgrading versions, update and qualify their declared profiles deliberately.
 

@@ -1,0 +1,2 @@
+# Published SDK under compatibility test; not the release minimum.
+pyezvizapi==2.9.0

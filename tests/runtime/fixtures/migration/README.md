@@ -25,8 +25,8 @@ literal, key-case variants are supported, names/serials are not guessed.
 
 ## Coverage and execution
 
-`tests/runtime/test_migration.py` runs in **both native CI jobs**, HA 2026.10.4
-and 2026.11.0, without the version-pinned HA test plugin. It uses actual config
+`tests/runtime/test_migration.py` runs in **both native CI jobs**, HA 2026.11.3
+and 2026.12.0, without the version-pinned HA test plugin. It uses actual config
 entries, config-entry removal callbacks, device/entity registries, Repairs and
 HA's scheduled Store saves (including stop/reload from disk). Only initial test
 registration uses the same internal entry index as HA's own test helper. No

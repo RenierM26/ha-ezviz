@@ -15,7 +15,7 @@ The 0.3.0 candidate versions the overhaul previously carried on untagged main.
   Do not describe untagged main as an already published HACS update.
 - Review breaking changes, migration/rollback limits and HA/SDK minima. If the HA
   baseline changes, update `hacs.json`, native/acceptance/dev profiles, CI and docs
-  together, checking the matching HA plugin in a separate environment.
+  together, checking the acceptance suite on the minimum release.
 - Adopt SDK changes only after the needed SDK version is published on PyPI.
   Keep `requirements/sdk.txt`'s exact qualification pin, manifest minimum and
   installed test version aligned. Qualify the published wheel, not an editable
@@ -34,10 +34,31 @@ Use a clean candidate checkout and the [shared profiles](development.md):
 .venv/bin/python tools/check.py native
 ```
 
-Also run native tests on both supported HA versions, the separate matching-plugin
+Also run native tests on both supported HA versions, the separate native
 acceptance profile, and actual Core namespace lint/types/translations/hassfest plus
 runtime tests. Use the CI jobs for isolated hosted environments; do not mix layers
 or install the HA plugin into the native environment.
+
+To reproduce the SDK candidate checks on the minimum supported HA release,
+use an isolated environment. Do not install `requirements/dev.txt`: it already
+pins the baseline SDK.
+
+```sh
+candidate_venv=$(mktemp -d)
+python3.14 -m venv "$candidate_venv"
+"$candidate_venv/bin/python" -m pip install -r tests/runtime/requirements.txt \
+  'homeassistant==2026.11.3' -r requirements/sdk-candidate.txt
+"$candidate_venv/bin/python" -m pip check
+"$candidate_venv/bin/python" tools/check.py native --sdk-candidate
+"$candidate_venv/bin/python" tools/check.py acceptance --sdk-candidate
+```
+
+Repeat the native profile with `homeassistant==2026.12.0` in a fresh environment.
+Passing these jobs does not raise the SDK minimum or establish coexistence with
+built-in EZVIZ.
+
+Review CodeQL findings for the candidate as well as the default branch's alert
+list. A successful analysis means the scan ran, not that it reported no findings.
 
 Store the candidate's full SHA, workflow URLs, job conclusions and actual
 Python/HA/SDK/tool versions. The moving-Core run reports its full Core commit;

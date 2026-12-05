@@ -219,7 +219,9 @@ async def test_preloaded_stream_worker_stops_on_entity_removal(
     stream._thread = worker
     control = None
     if hasattr(stream, "_worker_control"):
-        control = import_module("homeassistant.components.stream")._WorkerControl()
+        control = import_module("homeassistant.components.stream")._WorkerControl(
+            stream.source
+        )
         stream._worker_control = control
     data.credentials.commit("CAM001", "rotated")
     cam._handle_coordinator_update()

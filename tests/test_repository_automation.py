@@ -136,6 +136,8 @@ def test_missing_or_empty_versioned_notes_refuse_release(draft, text: str) -> No
     (True, None, "success"),
     (False, None, "skipped"),
     (True, "native-ha", "failure"),
+    (True, "sdk-candidate", "failure"),
+    (True, "sdk-candidate", "skipped"),
     (True, "hassfest", "cancelled"),
     (True, "core-policy", "skipped"),
     (False, "repository", "failure"),
@@ -148,7 +150,7 @@ def test_actual_merge_gate_refuses_failures_and_unexpected_skips(full: bool, fai
     code = workflow.split("python3 - <<'PYCODE'\n", 1)[1].split("          PYCODE", 1)[0]
     code = "\n".join(line.removeprefix("          ") for line in code.splitlines())
     results: dict[str, dict[str, Any]] = {name: {"result": "success" if full else "skipped"}
-               for name in ("lint-test", "real-ha", "native-ha", "core-policy", "hacs", "hassfest")}
+               for name in ("lint-test", "real-ha", "native-ha", "sdk-candidate", "core-policy", "hacs", "hassfest")}
     results.update({"scope": {"result": "success", "outputs": {"full": str(full).lower()}},
                     "repository": {"result": "success"}})
     if failed:

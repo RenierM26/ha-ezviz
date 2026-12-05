@@ -1,6 +1,7 @@
 """Bridge one EZVIZ cloud playback session to Home Assistant's HLS worker."""
 
 import asyncio
+from asyncio import sleep
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
@@ -28,7 +29,26 @@ _LOGGER = logging.getLogger(__name__)
 _HOST = "127.0.0.1"
 _READ_TIMEOUT = 15
 _CLEANUP_WAIT = 1
+_CLEANUP_RETRY_DELAY = 0.25
 _PLAYBACK_OWNERS = "ezviz_cloud_playback_owners"
+
+
+async def _async_close_reader_once(
+    hass: HomeAssistant, reader: LiveMpegtsStream
+) -> None:
+    """Run one SDK-bounded attempt off the event loop."""
+    await hass.async_add_executor_job(reader.close)
+
+
+async def _async_close_reader(hass: HomeAssistant, reader: LiveMpegtsStream) -> None:
+    """Wait for the SDK to release the same reader and its worker."""
+    while True:
+        try:
+            await _async_close_reader_once(hass, reader)
+        except LiveStreamShutdownTimeout:
+            await sleep(_CLEANUP_RETRY_DELAY)
+        else:
+            return
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,13 +222,7 @@ class CloudStreamRelay:
             return
         else:
             try:
-                while True:
-                    try:
-                        await self._hass.async_add_executor_job(reader.close)
-                        break
-                    except LiveStreamShutdownTimeout:
-                        # SDK retains ownership; wait on the same reader, never reopen.
-                        continue
+                await _async_close_reader(self._hass, reader)
             except (PyEzvizError, OSError) as err:
                 self._failed_cleanup = True
                 _LOGGER.warning(

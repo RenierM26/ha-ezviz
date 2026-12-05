@@ -11,7 +11,6 @@ from PIL import Image as PILImage
 from pyezvizapi import DeviceSnapshot
 from pyezvizapi.devices.snapshot import CameraState, DeviceHealth
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ezviz_cloud import camera, coordinator, image, services
 from custom_components.ezviz_cloud.const import DOMAIN, SERVICE_CAPTURE_PICTURE
@@ -21,6 +20,7 @@ from homeassistant.config_entries import current_entry
 from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import EntityPlatform
+from tests.acceptance.helpers import AcceptanceEntry
 
 
 def make(hass):
@@ -31,7 +31,7 @@ def make(hass):
             }
         )
     )
-    entry = MockConfigEntry(domain=DOMAIN, options={"cameras": {}})
+    entry = AcceptanceEntry(domain=DOMAIN, options={"cameras": {}})
     entry.add_to_hass(hass)
     context = current_entry.set(entry)
     try:

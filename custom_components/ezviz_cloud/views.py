@@ -18,13 +18,13 @@ from yarl import URL
 
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.image import infer_image_type
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_CLOSE
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import CONF_ENC_KEY, DOMAIN, OPTIONS_KEY_CAMERAS
 from .image import _has_residual_encryption
+from .runtime import EzvizConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -86,7 +86,9 @@ def async_generate_image_proxy_url(
 
 
 @callback
-def _encryption_key(hass: HomeAssistant, entry: ConfigEntry, serial: str) -> str | None:
+def _encryption_key(
+    hass: HomeAssistant, entry: EzvizConfigEntry, serial: str
+) -> str | None:
     """Prefer a usable runtime key, otherwise the private camera options."""
     return (
         (entry.options.get(OPTIONS_KEY_CAMERAS, {}) or {})

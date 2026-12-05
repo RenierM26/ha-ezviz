@@ -16,7 +16,7 @@ updates:
       interval: weekly
     open-pull-requests-limit: 3
   - package-ecosystem: pip
-    directories: ['/', '/requirements', '/tests/runtime', '/tests/acceptance']
+    directories: ['/', '/requirements', '/tests/runtime']
     schedule:
       interval: weekly
       day: monday
@@ -25,6 +25,6 @@ updates:
     groups:
       development-tooling:
         patterns: ['*']
-        exclude-patterns: [homeassistant, pytest-homeassistant-custom-component, pyezvizapi]
+        exclude-patterns: [homeassistant, pyezvizapi]
     # Compatibility profiles are deliberately reviewed as separate upgrade PRs.
-    # The tooling group never absorbs HA, its pytest plugin or the SDK.
+    # The tooling group never absorbs HA or the SDK.

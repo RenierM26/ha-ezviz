@@ -20,25 +20,26 @@ def run(*args: str, env: dict[str, str] | None = None) -> None:
     subprocess.run(command, cwd=ROOT, env=env, check=True)
 
 
-def check_sdk_profile() -> None:
-    """Keep qualified SDK, manifest minimum and installed test dependency aligned."""
+def check_sdk_profile(*, candidate: bool = False) -> None:
+    """Check the installed SDK against the selected exact pin."""
+    profile = "sdk-candidate.txt" if candidate else "sdk.txt"
     lines = [
         line.strip()
-        for line in (ROOT / "requirements/sdk.txt").read_text().splitlines()
+        for line in (ROOT / "requirements" / profile).read_text().splitlines()
         if line.strip() and not line.strip().startswith("#")
     ]
     if len(lines) != 1 or not lines[0].startswith("pyezvizapi=="):
         raise RuntimeError("The SDK profile must contain one exact published pyezvizapi pin")
     expected = lines[0].removeprefix("pyezvizapi==")
     manifest = json.loads((ROOT / "custom_components/ezviz_cloud/manifest.json").read_text())
-    if f"pyezvizapi>={expected}" not in manifest["requirements"]:
+    if not candidate and f"pyezvizapi>={expected}" not in manifest["requirements"]:
         raise RuntimeError("SDK qualification pin differs from the manifest minimum")
     installed = version("pyezvizapi")
     if installed != expected:
         raise RuntimeError(
             f"Use the qualified SDK profile: installed {installed}, expected {expected}"
         )
-    print("SDK profile:", expected, "(matches manifest and installed distribution)", flush=True)
+    print(f"SDK profile {profile}: installed {installed}", flush=True)
 
 
 def check_default_component_policy() -> None:
@@ -76,10 +77,13 @@ def main() -> None:
     parser.add_argument("profile", choices=("lint", "standalone", "native", "acceptance", "core"))
     parser.add_argument("--core", type=Path)
     parser.add_argument("--runtime-tests", action="store_true")
+    parser.add_argument("--sdk-candidate", action="store_true")
     args = parser.parse_args()
+    if args.sdk_candidate and args.profile not in {"acceptance", "native"}:
+        parser.error("--sdk-candidate is only supported by acceptance and native")
     if sys.version_info < (3, 14, 2):
         parser.error("Checks require Python 3.14.2 or newer")
-    check_sdk_profile()
+    check_sdk_profile(candidate=args.sdk_candidate)
     if args.profile == "lint":
         run("ruff", "check", ".")
         check_default_component_policy()
@@ -123,9 +127,12 @@ def main() -> None:
         run(
             "pytest",
             "-p",
-            "pytest_homeassistant_custom_component",
+            "pytest_asyncio.plugin",
             "--asyncio-mode=auto",
+            "-o",
+            "asyncio_default_fixture_loop_scope=function",
             "tests/acceptance",
+            env={**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
         )
     else:
         if args.core is None:

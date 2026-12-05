@@ -1,5 +1,11 @@
 # Change history
 
+## Unreleased
+
+- Qualify Home Assistant 2026.11.3 and 2026.12.0 with SDK 2.8.0 and 2.9.0.
+- **Breaking:** The upcoming release requires Home Assistant 2026.11.3 or later.
+  Upgrade Home Assistant first or stay on EZVIZ 0.4.2.
+
 ## 0.4.2
 
 - Restore **Privacy** and **Flicker light on movement** when EZVIZ reports
