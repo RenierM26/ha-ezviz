@@ -83,6 +83,9 @@
             },
             "encrypted": {
                 "name": "Encryption"
+            },
+            "local_motion": {
+                "name": "Local motion"
             }
         },
         "button": {
@@ -712,7 +715,9 @@
             "rtsp_enabled_test_failed": "RTSP configuration was verified enabled, but the connection/credential test failed. No camera options were saved. Review the playback credential and connection before testing again.",
             "rtsp_enabled_options_changed": "RTSP configuration was verified enabled, but the saved camera settings changed during the test. No options were overwritten. Review the current settings.",
             "invalid_channel": "Select a currently reported camera lens.",
-            "invalid_rtsp_path": "Enter a path beginning with /, not a complete RTSP URL. To disable this stream, select Stills only."
+            "invalid_rtsp_path": "Enter a path beginning with /, not a complete RTSP URL. To disable this stream, select Stills only.",
+            "local_motion_camera_unavailable": "Choose a supported camera on this account.",
+            "local_motion_invalid": "Enter two distinct private IPv4 addresses and a TCP port from 1024 to 65535."
         },
         "step": {
             "camera": {
@@ -764,7 +769,8 @@
                 "description": "Configure cloud or camera options.",
                 "menu_options": {
                     "camera_select": "Camera Settings",
-                    "cloud": "Cloud Settings"
+                    "cloud": "Cloud Settings",
+                    "local_motion": "Local motion"
                 },
                 "title": "EZVIZ Options"
             },
@@ -804,6 +810,16 @@
                 "data": {
                     "lens_1": "Lens 1 RTSP path",
                     "lens_2": "Lens 2 RTSP path"
+                }
+            },
+            "local_motion": {
+                "title": "Local motion",
+                "description": "Optional Air Husky channel 1 receiver. Use only on a trusted local network; do not expose the port to the internet. The camera alarm destination must be configured separately.",
+                "data": {
+                    "serial": "Camera",
+                    "bind_host": "Home Assistant LAN IPv4 address",
+                    "camera_host": "Camera LAN IPv4 address",
+                    "port": "Listener TCP port"
                 }
             }
         },
@@ -854,6 +870,11 @@
                 "auto": "Automatic",
                 "1": "Lens 1",
                 "2": "Lens 2"
+            }
+        },
+        "local_motion_camera": {
+            "options": {
+                "disabled": "Disabled"
             }
         }
     },

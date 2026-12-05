@@ -16,7 +16,7 @@ rewrite; flow behavior is covered by the native HA tests.
   3.14.2+. If you cannot upgrade HA to 2026.11.3, stay on EZVIZ 0.4.2. Do not
   replace HA OS/Container's managed Python.
 - Do not run this alongside built-in EZVIZ: its `pyezvizapi==1.0.5.0` pin conflicts
-  with this line's `>=2.8.0` requirement. The narrowly documented CI exception is
+  with both 0.4.2 (SDK 2.8.0+) and the upcoming release (SDK 2.9.0+). The narrowly documented CI exception is
   not proof that both can load together. Do not force-install SDK packages into
   HA to hide a dependency conflict.
 - For an existing installation, first read [upgrading and rollback](upgrading.md).
@@ -73,6 +73,9 @@ files, a store download, and restarting HA are distinct from configuring an acco
 
 A shared account can expose a device without granting every command or key-fetch
 permission. Availability/capability observations are not permission grants.
+
+On the upcoming release, see [Local motion](local-motion.md) for the optional
+Air Husky receiver. It is not part of published 0.4.2.
 
 ## Camera settings
 

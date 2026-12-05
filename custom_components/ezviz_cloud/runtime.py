@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
     from .coordinator import EzvizDataUpdateCoordinator
+    from .local_motion import LocalMotion
     from .mqtt import EzvizMqttHandler
 
 _LOGGER = logging.getLogger(__name__)
@@ -43,6 +44,7 @@ class RuntimeCleanup:
         self.hass = hass
         self.coordinator = coordinator
         self.push = push
+        self.local_motion: LocalMotion | None = None
         self.persistence = persistence
         self.task: asyncio.Task | None = None
         self._workers: set[asyncio.Future] = set()
@@ -107,6 +109,9 @@ class RuntimeCleanup:
     async def _finish(self) -> None:
         errors: list[Exception] = []
         try:
+            if self.local_motion is not None:
+                await self.local_motion.async_stop()
+                self.local_motion = None
             if self._workers:
                 await asyncio.gather(*self._workers, return_exceptions=True)
             if not self._push_stopped:

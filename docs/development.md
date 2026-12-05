@@ -1,7 +1,7 @@
 # Development and checks
 
 The standard development and CI profiles use the published
-[`pyezvizapi` 2.8.0 wheel](https://pypi.org/project/pyezvizapi/2.8.0/), pinned in
+[`pyezvizapi` 2.9.0 wheel](https://pypi.org/project/pyezvizapi/2.9.0/), pinned in
 [`requirements/sdk.txt`](../requirements/sdk.txt). See
 [multi-lens qualification](multi-lens.md#qualification-limits).
 
@@ -30,6 +30,10 @@ the manifest minimum. The `native` and `acceptance` checks with `--sdk-candidate
 instead require the exact pin in
 [`requirements/sdk-candidate.txt`](../requirements/sdk-candidate.txt), without
 requiring it to match the manifest minimum.
+
+The two profiles currently pin the same SDK: 2.9.0 was promoted from candidate to
+baseline for the Air Husky listener. The candidate profile remains available for
+qualifying the next SDK version.
 
 Fast tooling pins are shared by local/editor setup and fast CI. This is **not** a full
 transitive dependency lock: HA/Core retain ownership of their dependency sets.

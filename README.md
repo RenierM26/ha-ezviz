@@ -21,7 +21,7 @@ Read the [0.4.2 change notes](CHANGELOG.md#042) and
 | --- | --- |
 | Home Assistant | 2026.11.3 minimum on this branch; native CI also tests 2026.12.0 |
 | Python | 3.14.2+; HA manages Python on OS/Container installations |
-| SDK | Published `pyezvizapi>=2.8.0`; CI qualifies exactly 2.8.0 |
+| SDK | Published `pyezvizapi>=2.9.0`; CI qualifies exactly 2.9.0 |
 | Built-in/custom coexistence | **Not supported/qualified:** built-in EZVIZ pins a conflicting SDK version |
 
 Cloud login and initial polling must succeed. Local RTSP requires a model that
@@ -38,6 +38,8 @@ of the shared 30-second cloud poll; this is not a local-only integration.
    a reason to restart or reauthenticate.
 
 ## Features and limits
+
+- [Local motion](docs/local-motion.md) is an opt-in, separate channel-1 sensor for the Air Husky.
 
 - Existing camera platforms and stable entity/action identities are retained,
   except the [retired legacy image-URL sensor](docs/upgrading.md#breaking-change-legacy-alarm-image-url-sensor-removed).

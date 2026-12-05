@@ -18,6 +18,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .coordinator import EzvizDataUpdateCoordinator
 from .entity import EzvizEntity, EzvizInventoryEntity
 from .inventory import async_add_inventory_entities
+from .local_motion import EzvizLocalMotionSensor
 from .migration import migrate_unique_ids_with_coordinator
 from .runtime import EzvizConfigEntry
 from .utility import passes_description_gates
@@ -78,7 +79,10 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up EZVIZ binary sensors from coordinator data."""
-    coordinator: EzvizDataUpdateCoordinator = entry.runtime_data.coordinator
+    runtime = entry.runtime_data
+    coordinator: EzvizDataUpdateCoordinator = runtime.coordinator
+    if runtime.local_motion is not None:
+        async_add_entities([EzvizLocalMotionSensor(runtime.local_motion)])
 
     await migrate_unique_ids_with_coordinator(
         hass=hass,
