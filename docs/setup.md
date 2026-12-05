@@ -1,6 +1,6 @@
 # Installation and setup
 
-These instructions describe **0.4.2**, not the older `0.2.0.25` release.
+These instructions cover published **0.4.2** and the upcoming release.
 Check the [release status](../README.md#release-status) first.
 UI names below match the integration's English strings; HA/app translations can
 vary. No account login or physical-device setup was performed to validate this
@@ -11,8 +11,10 @@ rewrite; flow behavior is covered by the native HA tests.
 - Use an EZVIZ account that can already see the devices in the current EZVIZ app.
   Register/add/manage devices through that app and current vendor guidance. The
   old account-registration/web-login links are not prerequisites.
-- Check your selected release's HA/Python requirements. 0.4.2 requires HA
-  2026.11.3+ and Python 3.14.2+. Do not replace HA OS/Container's managed Python.
+- Check your selected release's HA/Python requirements. Published 0.4.2 requires HA
+  2026.10.4+. The upcoming release requires HA 2026.11.3+. Both require Python
+  3.14.2+. If you cannot upgrade HA to 2026.11.3, stay on EZVIZ 0.4.2. Do not
+  replace HA OS/Container's managed Python.
 - Do not run this alongside built-in EZVIZ: its `pyezvizapi==1.0.5.0` pin conflicts
   with this line's `>=2.8.0` requirement. The narrowly documented CI exception is
   not proof that both can load together. Do not force-install SDK packages into
@@ -21,13 +23,18 @@ rewrite; flow behavior is covered by the native HA tests.
 
 ## Install a selected release
 
-### HACS custom repository
+### Store installation
 
-With HACS already installed, open its menu → **Custom repositories**, add
-`https://github.com/RenierM26/ha-ezviz` with type **Integration**, and select the
-version you intend to install. Follow HACS's installation/restart prompt.
-See [HACS's current custom-repository instructions](https://www.hacs.xyz/docs/faq/custom_repositories/).
-A published-release install is not an install of untagged main.
+- On HA **2026.11 or later**, use **Marketplace → Custom repositories**. Add
+  `https://github.com/RenierM26/ha-ezviz` as a custom repository, find EZVIZ
+  under **Cameras**, and install the published release you want. See the
+  [Marketplace instructions](https://www.home-assistant.io/integrations/marketplace/#custom-repositories).
+- On HA **2026.10.4 through 2026.10.x**, use standalone **HACS → Custom repositories**,
+  add the same URL with type **Integration**, and select **0.4.2**. See the
+  [HACS instructions](https://www.hacs.xyz/docs/faq/custom_repositories/).
+
+Follow the store's restart prompt. Installing from the store does not install
+unpublished changes on `main`.
 
 ### Manual installation
 
@@ -40,7 +47,7 @@ Restart HA once after installing/replacing integration code. There is no
 
 Testing a development commit manually requires recording its exact SHA; a
 manifest version alone does not identify untagged development changes. Installing
-files, a HACS download, and restarting HA are distinct from configuring an account.
+files, a store download, and restarting HA are distinct from configuring an account.
 
 ## Add the cloud account
 

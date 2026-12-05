@@ -39,12 +39,23 @@ acceptance profile, and actual Core namespace lint/types/translations/hassfest p
 runtime tests. Use the CI jobs for isolated hosted environments; do not mix layers
 or install the HA plugin into the native environment.
 
-The separate SDK candidate jobs use the exact published version in
-`requirements/sdk-candidate.txt` on those same HA profiles. Install that file
-**instead of** `requirements/sdk.txt` in an isolated environment, run
-`python -m pip check`, then add `--sdk-candidate` to `tools/check.py native`
-or `tools/check.py acceptance`. Passing these jobs does not raise the integration's
-SDK minimum or establish coexistence with built-in EZVIZ.
+To reproduce the SDK candidate checks on the minimum supported HA release,
+use an isolated environment. Do not install `requirements/dev.txt`: it already
+pins the baseline SDK.
+
+```sh
+candidate_venv=$(mktemp -d)
+python3.14 -m venv "$candidate_venv"
+"$candidate_venv/bin/python" -m pip install -r tests/runtime/requirements.txt \
+  'homeassistant==2026.11.3' -r requirements/sdk-candidate.txt
+"$candidate_venv/bin/python" -m pip check
+"$candidate_venv/bin/python" tools/check.py native --sdk-candidate
+"$candidate_venv/bin/python" tools/check.py acceptance --sdk-candidate
+```
+
+Repeat the native profile with `homeassistant==2026.12.0` in a fresh environment.
+Passing these jobs does not raise the SDK minimum or establish coexistence with
+built-in EZVIZ.
 
 Review CodeQL findings for the candidate as well as the default branch's alert
 list. A successful analysis means the scan ran, not that it reported no findings.
