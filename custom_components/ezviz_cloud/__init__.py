@@ -1,6 +1,7 @@
 """EZVIZ integration init."""
 
 import asyncio
+from collections.abc import Mapping
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +30,7 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
 )
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
@@ -46,6 +48,12 @@ from .const import (
     OPTIONS_KEY_CAMERAS,
 )
 from .coordinator import EzvizDataUpdateCoordinator
+from .local_motion import (
+    CONF_LOCAL_MOTION,
+    LocalMotion,
+    LocalMotionConfig,
+    supports_local_motion,
+)
 from .mqtt import EzvizMqttHandler
 from .repairs import clear_migration_issue, create_migration_issue
 from .runtime import EzvizConfigEntry, RuntimeCleanup
@@ -212,6 +220,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: EzvizConfigEntry) -> boo
     try:
         await coordinator.async_config_entry_first_refresh()
 
+        saved_motion = entry.options.get(CONF_LOCAL_MOTION)
+        if isinstance(saved_motion, Mapping):
+            _setup_local_motion(entry, runtime, saved_motion)
+
         mqtt_handler = EzvizMqttHandler(hass, client, entry.entry_id)
         runtime.push = mqtt_handler
 
@@ -224,12 +236,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: EzvizConfigEntry) -> boo
 
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         _ensure_setup_running(coordinator)
+        if motion := runtime.local_motion:
+            await motion.async_start(lambda: async_dispatcher_send(hass, motion.signal))
+            _ensure_setup_running(coordinator)
         mqtt_handler.async_start()
     except BaseException:
         await runtime.async_stop()
         raise
 
     return True
+
+
+@callback
+def _setup_local_motion(
+    entry: EzvizConfigEntry, runtime: RuntimeCleanup, saved: Mapping[str, Any]
+) -> None:
+    """Enable only an explicitly configured, currently recognized camera."""
+    try:
+        config = LocalMotionConfig.from_options(saved)
+    except ValueError:
+        _LOGGER.warning("Ignoring invalid EZVIZ local motion options")
+        return
+    if supports_local_motion(runtime.coordinator.data.get(config.serial, {})):
+        runtime.local_motion = LocalMotion(entry.entry_id, config)
 
 
 def _ensure_setup_running(coordinator: EzvizDataUpdateCoordinator) -> None:

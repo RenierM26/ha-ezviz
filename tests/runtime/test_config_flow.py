@@ -340,7 +340,7 @@ async def test_no_cameras(hass, monkeypatch):
 )
 async def test_cloud_options(hass, options):
     entry = add_entry(hass, options=options)
-    entry.runtime_data = SimpleNamespace(coordinator=SimpleNamespace(data={}))
+    entry.runtime_data = SimpleNamespace(coordinator=SimpleNamespace(data={}, shutting_down=False))
     manager = hass.config_entries.options
     result = await manager.async_init(entry.entry_id)
     result = await manager.async_configure(result["flow_id"], {"next_step_id": "cloud"})

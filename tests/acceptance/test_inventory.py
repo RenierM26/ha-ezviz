@@ -118,7 +118,7 @@ async def test_mixed_inventory_all_platforms_and_stable_camera_identity(hass, cl
     assert set(data.data) == {"CAM001"}
     assert set(data.inventory_data) == {"CAM001", "DET001", "LIGHT1", "PLUG01"}
     entry = MagicMock(
-        runtime_data=SimpleNamespace(coordinator=data),
+        runtime_data=SimpleNamespace(coordinator=data, local_motion=None),
         entry_id="entry",
         options={"cameras": {"CAM001": {"enc_key": "synthetic"}}},
     )

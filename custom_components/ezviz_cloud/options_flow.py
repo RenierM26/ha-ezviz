@@ -1,5 +1,6 @@
 """Options UI for live account settings and per-camera credentials."""
 
+from collections.abc import Mapping
 import logging
 from typing import TYPE_CHECKING, Any, override
 
@@ -49,6 +50,12 @@ from .const import (
 from .credentials import CameraOptionsConflict, build_camera_options, camera_options
 from .flow_validation import validate_timeout
 from .local import CONF_LOCAL_CONTROL_AUTH, LocalControlAuth, local_controls_eligible
+from .local_motion import (
+    CONF_LOCAL_MOTION,
+    DEFAULT_PORT,
+    LocalMotionConfig,
+    supports_local_motion,
+)
 
 if TYPE_CHECKING:
     from .coordinator import EzvizDataUpdateCoordinator
@@ -85,8 +92,84 @@ class EzvizOptionsFlowHandler(OptionsFlowWithReload):
 
     async def async_step_init(self, user_input: Any | None = None) -> ConfigFlowResult:
         """Entry menu (bootstrap coordinator)."""
-        return self.async_show_menu(
-            step_id="init", menu_options=["cloud", "camera_select"]
+        menu = ["cloud", "camera_select"]
+        if (
+            self.config_entry.options.get(CONF_LOCAL_MOTION)
+            or self._local_motion_cameras()
+        ):
+            menu.append(CONF_LOCAL_MOTION)
+        return self.async_show_menu(step_id="init", menu_options=menu)
+
+    @callback
+    def _local_motion_cameras(self) -> dict[str, str]:
+        """List qualified cameras from the current entry only."""
+        runtime = getattr(self.config_entry, "runtime_data", None)
+        if runtime is None or runtime.coordinator.shutting_down:
+            return {}
+        return {
+            serial: data.get("name") or serial
+            for serial, data in runtime.coordinator.data.items()
+            if supports_local_motion(data)
+        }
+
+    async def async_step_local_motion(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Opt in to one Air Husky listener endpoint without contacting the camera."""
+        cameras = self._local_motion_cameras()
+        options = dict(self.config_entry.options)
+        saved = options.get(CONF_LOCAL_MOTION, {})
+        current = saved if isinstance(saved, Mapping) else {}
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input.get("serial") == "disabled":
+                options.pop(CONF_LOCAL_MOTION, None)
+                return self.async_create_entry(title="", data=options)
+            if user_input.get("serial") not in cameras:
+                errors["serial"] = "local_motion_camera_unavailable"
+            else:
+                try:
+                    config = LocalMotionConfig.from_options(user_input)
+                except ValueError:
+                    errors["base"] = "local_motion_invalid"
+                else:
+                    options[CONF_LOCAL_MOTION] = config.as_options()
+                    return self.async_create_entry(title="", data=options)
+
+        defaults = user_input if user_input is not None else current
+        selected = defaults.get("serial")
+        return self.async_show_form(
+            step_id=CONF_LOCAL_MOTION,
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(
+                        "serial",
+                        default=selected if selected in cameras else "disabled",
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[
+                                {"value": "disabled", "label": "Disabled"},
+                                *(
+                                    {"value": serial, "label": name}
+                                    for serial, name in cameras.items()
+                                ),
+                            ],
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                            translation_key="local_motion_camera",
+                        )
+                    ),
+                    probatio.Optional(
+                        "bind_host", default=defaults.get("bind_host", "")
+                    ): str,
+                    probatio.Optional(
+                        "camera_host", default=defaults.get("camera_host", "")
+                    ): str,
+                    probatio.Required(
+                        "port", default=defaults.get("port", DEFAULT_PORT)
+                    ): int,
+                }
+            ),
+            errors=errors,
         )
 
     async def async_step_camera_menu(
