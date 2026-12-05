@@ -127,9 +127,12 @@ def main() -> None:
         run(
             "pytest",
             "-p",
-            "pytest_homeassistant_custom_component",
+            "pytest_asyncio.plugin",
             "--asyncio-mode=auto",
+            "-o",
+            "asyncio_default_fixture_loop_scope=function",
             "tests/acceptance",
+            env={**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
         )
     else:
         if args.core is None:

@@ -11,7 +11,6 @@ from unittest.mock import AsyncMock, MagicMock
 import atomicwrites
 from pyezvizapi.exceptions import EzvizAuthTokenExpired, PyEzvizError
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components import ezviz_cloud
 from custom_components.ezviz_cloud import diagnostics, mqtt, runtime, tokens
@@ -19,10 +18,11 @@ from custom_components.ezviz_cloud.const import DOMAIN
 from custom_components.ezviz_cloud.coordinator import EzvizDataUpdateCoordinator
 from custom_components.ezviz_cloud.tokens import TokenPersistence
 from homeassistant.core import CoreState
+from tests.acceptance.helpers import AcceptanceEntry
 
 
 def entry_for(hass):
-    entry = MockConfigEntry(
+    entry = AcceptanceEntry(
         domain=DOMAIN, data={"session_id": "synthetic", "user_id": "user", "url": "api.invalid"}
     )
     entry.add_to_hass(hass)

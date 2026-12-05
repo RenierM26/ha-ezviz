@@ -12,7 +12,7 @@ rewrite; flow behavior is covered by the native HA tests.
   Register/add/manage devices through that app and current vendor guidance. The
   old account-registration/web-login links are not prerequisites.
 - Check your selected release's HA/Python requirements. 0.4.2 requires HA
-  2026.10.4+ and Python 3.14.2+. Do not replace HA OS/Container's managed Python.
+  2026.11.3+ and Python 3.14.2+. Do not replace HA OS/Container's managed Python.
 - Do not run this alongside built-in EZVIZ: its `pyezvizapi==1.0.5.0` pin conflicts
   with this line's `>=2.8.0` requirement. The narrowly documented CI exception is
   not proof that both can load together. Do not force-install SDK packages into

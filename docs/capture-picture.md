@@ -55,18 +55,18 @@ Python cannot terminate an arbitrary stuck OS thread.
 The manifest requires published `pyezvizapi>=2.8.0`. CI runtime jobs qualify the
 exact published version in [`requirements/sdk.txt`](../requirements/sdk.txt).
 The earlier bounded 1.x dependency from #237 is intentionally superseded here.
-HACS requires HA 2026.10.4 or newer, matching the tested baseline.
+HACS requires HA 2026.11.3 or newer, matching the tested baseline.
 
 The 24 original snapshot acceptance controls are retained alongside the inventory,
-config and push acceptance controls in pinned HA 2026.10.4. Native-runtime checks
-also run against HA 2026.10.4 and 2026.11.0, without the HA pytest plugin or a
+config and push acceptance controls in pinned HA 2026.11.3. Native-runtime checks
+also run against HA 2026.11.3 and 2026.12.0, without the HA pytest plugin or a
 forced override of its dependencies. The native fixtures initialize real entries,
 registries and disk storage, and use actual `HomeAssistant.async_stop()`; network
 boundaries remain synthetic. They do not establish production boot, real camera
 captures, broker delivery or player/browser compatibility.
 
 ```sh
-python -m pip install -r tests/runtime/requirements.txt -r requirements/sdk.txt homeassistant==2026.11.0
+python -m pip install -r tests/runtime/requirements.txt -r requirements/sdk.txt homeassistant==2026.12.0
 python -m pytest --asyncio-mode=auto -o asyncio_default_fixture_loop_scope=function tests/runtime
 ```
 

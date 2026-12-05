@@ -1,6 +1,6 @@
 # Home Assistant Core development alignment
 
-The integration stays compatible with HA **2026.10.4+ / Python 3.14.2+**, while
+The integration stays compatible with HA **2026.11.3+ / Python 3.14.2+**, while
 checking the current Core development policy. First qualified against Core
 `462fe2cc3549abf05b91d00e205447b9521a5c75` (`2026.12.0.dev0`), Python 3.14.10,
 and the then-current published SDK `pyezvizapi==2.4.0`.

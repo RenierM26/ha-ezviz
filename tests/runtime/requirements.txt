@@ -1,4 +1,4 @@
-# No pytest-homeassistant-custom-component: its current release pins HA 2026.10.4.
+# Shared dependencies for native and acceptance test profiles.
 pytest==9.2.0
 pytest-asyncio==1.4.1.post1
 PyTurboJPEG==1.8.3

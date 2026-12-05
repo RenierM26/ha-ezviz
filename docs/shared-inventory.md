@@ -145,7 +145,7 @@ returning at the five-second foreground-unload deadline. The framework's forced
 shutdown deadline remains a limit; arbitrary OS threads are not cancellable.
 
 Coordinators receive their config entry explicitly rather than relying on the
-ContextVar fallback. HACS declares HA 2026.10.4 as the supported minimum.
+ContextVar fallback. HACS declares HA 2026.11.3 as the supported minimum on this branch.
 
 ## Historical runtime qualification
 
@@ -199,7 +199,7 @@ No firmware upgrades are performed by the acceptance tests.
 
 Use the separate acceptance environment described in
 [Development and checks](development.md), with both
-`tests/acceptance/requirements.txt` and `requirements/sdk.txt` installed, then
+`requirements/dev.txt` installed, then
 run `python tools/check.py acceptance` in that environment.
 
 Tests use actual HA classes and disk storage in temporary config directories,

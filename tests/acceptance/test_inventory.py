@@ -14,7 +14,6 @@ from pyezvizapi.constants import DeviceSwitchType
 from pyezvizapi.devices import factory
 from pyezvizapi.models import EzvizDeviceRecord
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ezviz_cloud import (
     binary_sensor,
@@ -36,6 +35,7 @@ from custom_components.ezviz_cloud.sensor import EzvizDetectorSensor
 from custom_components.ezviz_cloud.switch import EzvizInventoryPlug
 from homeassistant.config_entries import current_entry
 from homeassistant.exceptions import HomeAssistantError
+from tests.acceptance.helpers import AcceptanceEntry
 
 
 def info(serial, category, **extra):
@@ -99,7 +99,7 @@ def client(monkeypatch):
 
 
 async def make(hass, api):
-    entry = MockConfigEntry(domain=DOMAIN)
+    entry = AcceptanceEntry(domain=DOMAIN)
     entry.add_to_hass(hass)
     token = current_entry.set(entry)
     try:
@@ -141,7 +141,7 @@ async def test_mixed_inventory_all_platforms_and_stable_camera_identity(hass, cl
     assert [e.unique_id for e in entities if isinstance(e, EzvizInventoryPlug)] == ["PLUG01_power"]
     assert all(e.available for e in entities)
     for e in entities:
-        assert e.device_info["identifiers"] == {(DOMAIN, e._serial)}
+        assert e.device_info.identifiers == {(DOMAIN, e._serial)}
 
 
 async def test_poll_health_missing_device_recovery_and_additions(hass, client, monkeypatch):

@@ -10,8 +10,7 @@ It is separate from Home Assistant's built-in **EZVIZ** integration.
 
 ## Release status
 
-This documentation describes **0.4.2**, a patch release that restores the Privacy
-and Flicker light on movement switches on affected cameras.
+The latest published release is **0.4.2**. The support table below describes the next release in development.
 For published downloads, use
 [GitHub Releases](https://github.com/RenierM26/ha-ezviz/releases).
 Read the [0.4.2 change notes](CHANGELOG.md#042) and
@@ -20,7 +19,7 @@ Read the [0.4.2 change notes](CHANGELOG.md#042) and
 
 | Requirement | Qualified baseline |
 | --- | --- |
-| Home Assistant | 2026.10.4 minimum; native CI also tests 2026.11.0 |
+| Home Assistant | 2026.11.3 minimum on this branch; native CI also tests 2026.12.0 |
 | Python | 3.14.2+; HA manages Python on OS/Container installations |
 | SDK | Published `pyezvizapi>=2.8.0`; CI qualifies exactly 2.8.0 |
 | Built-in/custom coexistence | **Not supported/qualified:** built-in EZVIZ pins a conflicting SDK version |

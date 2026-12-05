@@ -1,23 +1,38 @@
 """Exercise Home Assistant's device deletion against a synthetic EZVIZ account."""
 
-from itertools import count
 from unittest.mock import Mock
 
 from pyezvizapi import EzvizClient
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+import custom_components
 from custom_components.ezviz_cloud.const import ATTR_TYPE_CLOUD, DOMAIN
 from custom_components.ezviz_cloud.coordinator import EzvizDataUpdateCoordinator
 from custom_components.ezviz_cloud.runtime import RuntimeCleanup
+from homeassistant import loader
+from homeassistant.components.config.device_registry import _async_remove_device
 from homeassistant.config_entries import (
     ConfigEntryState,
     current_entry,
     support_remove_from_device,
 )
 from homeassistant.const import CONF_TYPE
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
+from tests.acceptance.helpers import AcceptanceEntry
+
+
+async def remove(hass, device):
+    """Invoke the real registry command with a synthetic connection."""
+    connection = Mock()
+    try:
+        await _async_remove_device(hass, connection, {"id": 1, "device_id": device.id})
+    except HomeAssistantError:
+        connection.send_message.assert_not_called()
+        return False
+    connection.send_message.assert_called_once()
+    return True
+
 
 
 @pytest.mark.parametrize(
@@ -61,7 +76,7 @@ from homeassistant.setup import async_setup_component
     ],
 )
 async def test_delete_device_through_ha(
-    hass, hass_ws_client, monkeypatch, invalid_inventory
+    hass, monkeypatch, invalid_inventory
 ):
     """Protect present cameras and the account alarm, and remove stale entities."""
     api = EzvizClient(
@@ -71,9 +86,13 @@ async def test_delete_device_through_ha(
             "username": "synthetic-user",
         }
     )
-    entry = MockConfigEntry(domain=DOMAIN, data={CONF_TYPE: ATTR_TYPE_CLOUD}, unique_id="account")
+    entry = AcceptanceEntry(domain=DOMAIN, data={CONF_TYPE: ATTR_TYPE_CLOUD}, unique_id="account")
     entry.add_to_hass(hass)
     entry.mock_state(hass, ConfigEntryState.LOADED)
+    loader.async_setup(hass)
+    integration = loader.Integration.resolve_from_root(hass, custom_components, DOMAIN)
+    assert integration is not None
+    hass.data[loader.DATA_INTEGRATIONS][DOMAIN] = integration
     entry.supports_remove_device = await support_remove_from_device(hass, DOMAIN)
     assert entry.supports_remove_device
     context = current_entry.set(entry)
@@ -88,8 +107,6 @@ async def test_delete_device_through_ha(
     coordinator.data = {"STALE": {}}
     request = Mock()
     monkeypatch.setattr(api, "_request_json", request)
-    assert await async_setup_component(hass, "config", {})
-    ws = await hass_ws_client(hass)
     registry = dr.async_get(hass)
     entities = er.async_get(hass)
     stale = registry.async_get_or_create(
@@ -105,24 +122,12 @@ async def test_delete_device_through_ha(
         "camera", DOMAIN, "STALE", config_entry=entry, device_id=stale.id
     )
 
-    message_ids = count(1)
-
-    async def remove(device):
-        await ws.send_json(
-            {
-                "id": next(message_ids),
-                "type": "config/device_registry/remove",
-                "device_id": device.id,
-            }
-        )
-        return await ws.receive_json()
-
     try:
-        assert not (await remove(alarm))["success"]
+        assert not await remove(hass, alarm)
         request.assert_not_called()
 
         request.side_effect = invalid_inventory
-        assert not (await remove(stale))["success"]
+        assert not await remove(hass, stale)
         await hass.async_block_till_done()
         assert registry.async_get(stale.id) is not None
         assert entities.async_get(stale_entity.entity_id) is not None
@@ -140,10 +145,10 @@ async def test_delete_device_through_ha(
             "deviceInfos": [{"deviceSerial": "PRESENT", "status": 0}],
         }
         request.side_effect = [first_page, last_page, first_page, last_page]
-        assert not (await remove(present))["success"]
+        assert not await remove(hass, present)
         assert registry.async_get(present.id) is not None
 
-        assert (await remove(stale))["success"]
+        assert await remove(hass, stale)
         await hass.async_block_till_done()
         assert registry.async_get(stale.id) is None
         assert entities.async_get(stale_entity.entity_id) is None

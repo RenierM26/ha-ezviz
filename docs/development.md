@@ -20,8 +20,8 @@ python3.14 tools/bootstrap.py
 | Environment | Profile | Purpose |
 | --- | --- | --- |
 | `.venv-tools` | `requirements/lint.txt` | Pinned Ruff/mypy/pytest/stubs and published SDK; no HA installation or HA test plugin. |
-| `.venv` | `requirements/dev.txt` | HA 2026.10.4, published SDK, native requirements and debugpy; no custom-component pytest plugin. |
-| Separate acceptance venv | `tests/acceptance/requirements.txt` plus `requirements/sdk.txt` | HA plugin and its matching runtime. Never install into `.venv`. |
+| `.venv` | `requirements/dev.txt` | HA 2026.11.3, published SDK, native requirements and debugpy; no custom-component pytest plugin. |
+| Separate acceptance venv | `requirements/dev.txt` plus `requirements/sdk.txt` | Same dependencies as the native profile; run separately. |
 | Separate Core venv | [Core setup](core-development-checks.md) plus `requirements/sdk.txt` | Core's own requirements/tool pins and actual lint plugins. |
 
 `requirements/sdk.txt` is the exact published SDK version shared by CI and the

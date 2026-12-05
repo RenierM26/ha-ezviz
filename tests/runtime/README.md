@@ -2,7 +2,7 @@
 
 > This branch requires published SDK 2.6.0. See [multi-lens support](../../docs/multi-lens.md).
 
-These tests run on the minimum supported HA 2026.10.4 and current HA 2026.11.0,
+These tests run on the minimum supported HA 2026.11.3 and current HA 2026.12.0,
 with the published minimum SDK, without overriding HA's dependencies or applying
 version-pinned test-plugin patches. `conftest.py` provides isolated real HA core,
 config entries, registries and storage, and prohibits network connections and DNS.
@@ -36,7 +36,7 @@ CI requires **100% statement and branch coverage** of `config_flow.py`,
 both HA versions. Extracted helpers remain inside the same gate. Defensive exception handlers are included, not marked `no cover`.
 
 ```sh
-python -m pip install -r tests/runtime/requirements.txt 'homeassistant==2026.11.0' 'pyezvizapi==2.6.0'
+python -m pip install -r tests/runtime/requirements.txt 'homeassistant==2026.12.0' 'pyezvizapi==2.6.0'
 python tools/check.py native
 ```
 
@@ -138,7 +138,7 @@ separate failure and lifecycle policies; no verbose payload logging is enabled.
 ### Active siren rename and SDK fallback qualification
 
 Active siren renames use the real restore lookup (which returns no state at the
-new ID on HA 2026.10.4) and a controlled monotonic clock. A rename after 20 seconds retains the
+new ID on HA 2026.11.3) and a controlled monotonic clock. A rename after 20 seconds retains the
 remaining 40 seconds, a second rename retains 30, and re-add after the deadline
 reports off immediately. No extra firmware minute is added by renaming.
 
