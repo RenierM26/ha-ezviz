@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from homeassistant.config_entries import ConfigEntry
 
@@ -13,11 +13,20 @@ if TYPE_CHECKING:
 
     from .coordinator import EzvizDataUpdateCoordinator
     from .mqtt import EzvizMqttHandler
-    from .tokens import TokenPersistence
 
 _LOGGER = logging.getLogger(__name__)
 SHUTDOWN_TIMEOUT = 5
 CLEANUP_RETRY_SECONDS = 30
+
+
+class _TokenStore(Protocol):
+    """Storage operations needed by the entry's lifecycle owner."""
+
+    async def async_drain(self) -> None:
+        """Finish outstanding writes before closing the entry."""
+
+    async def async_remove(self) -> None:
+        """Remove stored credentials when the entry is removed."""
 
 
 class RuntimeCleanup:
@@ -28,7 +37,7 @@ class RuntimeCleanup:
         hass: HomeAssistant,
         coordinator: EzvizDataUpdateCoordinator,
         push: EzvizMqttHandler | None = None,
-        persistence: TokenPersistence | None = None,
+        persistence: _TokenStore | None = None,
     ) -> None:
         """Initialize the owner and its cached dependencies."""
         self.hass = hass
