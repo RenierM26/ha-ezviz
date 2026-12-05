@@ -35,6 +35,12 @@ async def remove(hass, device):
 
 
 
+async def assert_removal(hass, device, *, expected):
+    """Run the removal and check its result independently."""
+    removed = await remove(hass, device)
+    assert removed is expected
+
+
 @pytest.mark.parametrize(
     "invalid_inventory",
     [
@@ -123,11 +129,11 @@ async def test_delete_device_through_ha(
     )
 
     try:
-        assert not await remove(hass, alarm)
+        await assert_removal(hass, alarm, expected=False)
         request.assert_not_called()
 
         request.side_effect = invalid_inventory
-        assert not await remove(hass, stale)
+        await assert_removal(hass, stale, expected=False)
         await hass.async_block_till_done()
         assert registry.async_get(stale.id) is not None
         assert entities.async_get(stale_entity.entity_id) is not None
@@ -145,10 +151,10 @@ async def test_delete_device_through_ha(
             "deviceInfos": [{"deviceSerial": "PRESENT", "status": 0}],
         }
         request.side_effect = [first_page, last_page, first_page, last_page]
-        assert not await remove(hass, present)
+        await assert_removal(hass, present, expected=False)
         assert registry.async_get(present.id) is not None
 
-        assert await remove(hass, stale)
+        await assert_removal(hass, stale, expected=True)
         await hass.async_block_till_done()
         assert registry.async_get(stale.id) is None
         assert entities.async_get(stale_entity.entity_id) is None
