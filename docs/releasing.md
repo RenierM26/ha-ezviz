@@ -39,6 +39,16 @@ acceptance profile, and actual Core namespace lint/types/translations/hassfest p
 runtime tests. Use the CI jobs for isolated hosted environments; do not mix layers
 or install the HA plugin into the native environment.
 
+The separate SDK candidate jobs use the exact published version in
+`requirements/sdk-candidate.txt` on those same HA profiles. Install that file
+**instead of** `requirements/sdk.txt` in an isolated environment, run
+`python -m pip check`, then add `--sdk-candidate` to `tools/check.py native`
+or `tools/check.py acceptance`. Passing these jobs does not raise the integration's
+SDK minimum or establish coexistence with built-in EZVIZ.
+
+Review CodeQL findings for the candidate as well as the default branch's alert
+list. A successful analysis means the scan ran, not that it reported no findings.
+
 Store the candidate's full SHA, workflow URLs, job conclusions and actual
 Python/HA/SDK/tool versions. The moving-Core run reports its full Core commit;
 record that as well. To repeat that policy baseline, manually dispatch

@@ -148,6 +148,45 @@ jobs:
       - name: Native runtime, plugin isolation and coverage contract
         run: python tools/check.py native
 
+  sdk-candidate:
+    name: SDK candidate (${{ matrix.profile }}, HA ${{ matrix.ha-version }})
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: acceptance
+            ha-version: "2026.10.4"
+            requirements: tests/acceptance/requirements.txt
+          - profile: native
+            ha-version: "2026.10.4"
+            requirements: tests/runtime/requirements.txt
+          - profile: native
+            ha-version: "2026.11.0"
+            requirements: tests/runtime/requirements.txt
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+      - name: Install matching HA profile and published SDK candidate
+        env:
+          HA_VERSION: ${{ matrix.ha-version }}
+          REQUIREMENTS: ${{ matrix.requirements }}
+        run: |
+          python -m pip install -r "$REQUIREMENTS" "homeassistant==$HA_VERSION" -r requirements/sdk-candidate.txt
+          python -m pip check
+      - name: Run the existing HA regression profile against the candidate
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: python tools/check.py "$PROFILE" --sdk-candidate
+
   core-policy:
     needs: scope
     if: needs.scope.outputs.full == 'true'
@@ -173,7 +212,7 @@ jobs:
   merge-gate:
     name: Merge gate
     if: always()
-    needs: [scope, repository, lint-test, real-ha, native-ha, core-policy, hacs, hassfest]
+    needs: [scope, repository, lint-test, real-ha, native-ha, sdk-candidate, core-policy, hacs, hassfest]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
@@ -191,7 +230,7 @@ jobs:
           if full not in ('true', 'false'):
               raise SystemExit('Missing qualification scope')
           expected = 'success' if full == 'true' else 'skipped'
-          for name in ('lint-test', 'real-ha', 'native-ha', 'core-policy', 'hacs', 'hassfest'):
+          for name in ('lint-test', 'real-ha', 'native-ha', 'sdk-candidate', 'core-policy', 'hacs', 'hassfest'):
               if results[name]['result'] != expected:
                   raise SystemExit(f"{name}: {results[name]['result']}; expected {expected}")
           print('PASS: full qualification' if full == 'true' else 'PASS: documentation-only checks')
