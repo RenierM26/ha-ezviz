@@ -28,6 +28,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.entity_platform import EntityPlatform
 
+from tests.runtime.audio_sdk import audio_wire_fields, record_audio_commands
 from tests.runtime.core_policy.test_state_boundary import coordinator_for
 from tests.runtime.test_hardening import entities
 
@@ -69,6 +70,7 @@ def test_reported_integer_volume_and_complete_payload_are_preserved(
     data = camera_data(json.dumps(config) if encoded else config)
     before = deepcopy(data)
     api = MagicMock(spec=EzvizClient)
+    record_audio_commands(api)
     assert DESCRIPTION.get_value(data) == volume
     assert number._is_desc_supported(data, DESCRIPTION)
     DESCRIPTION.set_value(api, "CAM001", 101, data)
@@ -103,6 +105,7 @@ def test_unsupported_or_malformed_volume_never_creates_or_writes_a_control(
     """An invalid current snapshot must also reject writes by an existing entity."""
     data = camera_data(config)
     api = MagicMock(spec=EzvizClient)
+    record_audio_commands(api)
     assert DESCRIPTION.get_value(data) is None
     assert not number._is_desc_supported(data, DESCRIPTION)
     with pytest.raises(PyEzvizError, match="supported alarm chime volume"):
@@ -114,6 +117,7 @@ def test_unsupported_or_malformed_volume_never_creates_or_writes_a_control(
 def test_nonfinite_or_boolean_requests_never_reach_sdk(value: float) -> None:
     """Reject invalid requests before the executor attempts serialization."""
     api = MagicMock(spec=EzvizClient)
+    record_audio_commands(api)
     with pytest.raises(PyEzvizError, match="finite number"):
         DESCRIPTION.set_value(api, "CAM001", value, camera_data(CHIME))
     api.set_dev_config_kv.assert_not_called()
@@ -123,7 +127,7 @@ def test_nonfinite_or_boolean_requests_never_reach_sdk(value: float) -> None:
 def test_published_sdk_serializes_only_the_requested_chime_change(
     monkeypatch: pytest.MonkeyPatch, channel: int | str | None
 ) -> None:
-    """Use SDK 2.2.0's real devconfig adapter, mocking only HTTP acquisition."""
+    """Exercise the installed SDK, mocking only HTTP acquisition."""
     api = EzvizClient(token={"session_id": "synthetic", "api_url": "private.invalid"})
     transport = MagicMock(return_value={"meta": {"code": 200}})
     monkeypatch.setattr(api, "_request_json", transport)
@@ -134,8 +138,8 @@ def test_published_sdk_serializes_only_the_requested_chime_change(
         args, kwargs = transport.call_args
         assert args[0] == "PUT"
         assert args[1].endswith(f"CAM001/{int(channel) if channel else 1}/op")
-        assert kwargs["data"]["key"] == "ChimeMusic"
-        assert json.loads(kwargs["data"]["value"]) == {**CHIME, "volume": 39}
+        assert audio_wire_fields(kwargs)["key"] == "ChimeMusic"
+        assert json.loads(audio_wire_fields(kwargs)["value"]) == {**CHIME, "volume": 39}
         assert data["STATUS"]["optionals"]["ChimeMusic"] == CHIME
         assert transport.call_count == 1
     finally:
@@ -194,7 +198,7 @@ async def test_real_number_service_uses_owned_executor_and_refreshes_observed_st
     def write(*_args: object) -> None:
         worker_threads.append(get_ident())
 
-    api.set_dev_config_kv = MagicMock(side_effect=write)
+    record_audio_commands(api, MagicMock(side_effect=write))
     component = EntityComponent[NumberEntity](
         logging.getLogger(__name__), "number", hass
     )

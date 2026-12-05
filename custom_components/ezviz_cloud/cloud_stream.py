@@ -31,6 +31,16 @@ _CLEANUP_WAIT = 1
 _PLAYBACK_OWNERS = "ezviz_cloud_playback_owners"
 
 
+def _close_reader(reader: LiveMpegtsStream) -> None:
+    """Wait for the SDK to release the same reader and its worker."""
+    while True:
+        try:
+            reader.close()
+        except LiveStreamShutdownTimeout:
+            continue
+        return
+
+
 @dataclass(frozen=True, slots=True)
 class CloudStreamRoute:
     """A specific cloud channel, quality and current media credential."""
@@ -202,13 +212,7 @@ class CloudStreamRelay:
             return
         else:
             try:
-                while True:
-                    try:
-                        await self._hass.async_add_executor_job(reader.close)
-                        break
-                    except LiveStreamShutdownTimeout:
-                        # SDK retains ownership; wait on the same reader, never reopen.
-                        continue
+                await self._hass.async_add_executor_job(_close_reader, reader)
             except (PyEzvizError, OSError) as err:
                 self._failed_cleanup = True
                 _LOGGER.warning(

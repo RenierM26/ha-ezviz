@@ -26,6 +26,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import EntityPlatform
 
+from tests.runtime.audio_sdk import record_audio_commands
 from tests.runtime.test_hardening import entities
 
 
@@ -65,7 +66,7 @@ def intercom(hass: HomeAssistant) -> tuple[Any, Any, EzvizDataUpdateCoordinator]
         intercom_events_current=True,
     )
     coordinator.intercom_events.snapshot(coordinator.inventory_snapshot)
-    api.set_dev_config_kv = MagicMock(return_value={"meta": {"code": 200}})
+    record_audio_commands(api, MagicMock(return_value={"meta": {"code": 200}}))
     api.remote_unlock = MagicMock(return_value=True)
     api.export_token = MagicMock(return_value={"username": "synthetic"})
     entry.runtime_data = RuntimeCleanup(hass, coordinator)

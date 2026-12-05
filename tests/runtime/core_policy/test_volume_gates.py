@@ -26,6 +26,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.entity_platform import EntityPlatform
 
+from tests.runtime.audio_sdk import audio_wire_fields, record_audio_commands
 from tests.runtime.core_policy.test_alarm_volume import CHIME, DESCRIPTION, camera_data
 from tests.runtime.test_hardening import entities
 
@@ -50,6 +51,7 @@ def test_disabled_or_malformed_flags_block_creation_and_existing_entity_writes(
     data = camera_data(deepcopy(CHIME))
     data["supportExt"] = {} if flag is None else {key: flag}
     api = MagicMock(spec=EzvizClient)
+    record_audio_commands(api)
     assert not number._is_desc_supported(data, description)
     assert description.get_value(data) is None
     with pytest.raises(PyEzvizError, match="supported"):
@@ -139,6 +141,7 @@ def test_screen_scale_applies_to_observation_and_direct_writes(volume: int) -> N
     data = camera_data({**CHIME, "volume": volume})
     data["device_category"] = "DBScreen"
     api = MagicMock(spec=EzvizClient)
+    record_audio_commands(api)
     assert number._is_desc_supported(data, DESCRIPTION) is (volume <= 7)
     if volume <= 7:
         DESCRIPTION.set_value(api, "CAM001", 80, data)
@@ -174,8 +177,11 @@ def test_voice_real_sdk_adapter_preserves_mic_unknown_fields_and_other_chime(
         args, kwargs = transport.call_args
         assert args[0] == "PUT"
         assert args[1].endswith(f"CAM001/{channel or '1'}/op")
-        assert kwargs["data"]["key"] == "CustomVoice_Volume"
-        assert json.loads(kwargs["data"]["value"]) == {**VOICE_CONFIG, "volume": 39}
+        assert audio_wire_fields(kwargs)["key"] == "CustomVoice_Volume"
+        assert json.loads(audio_wire_fields(kwargs)["value"]) == {
+            **VOICE_CONFIG,
+            "volume": 39,
+        }
         assert data == before
         assert transport.call_count == 1
     finally:
@@ -204,6 +210,7 @@ def test_voice_capability_requires_its_own_valid_payload(config: object) -> None
     data["supportExt"] = {"203": "1"}
     data["STATUS"]["optionals"]["CustomVoice_Volume"] = config
     api = MagicMock(spec=EzvizClient)
+    record_audio_commands(api)
     assert not number._is_desc_supported(data, VOICE)
     with pytest.raises(PyEzvizError):
         VOICE.set_value(api, "CAM001", 50, data)
@@ -216,6 +223,7 @@ def test_voice_rejects_requests_outside_app_slider_range(value: float) -> None:
     data = camera_data(deepcopy(CHIME))
     data["supportExt"] = {"203": "1"}
     api = MagicMock(spec=EzvizClient)
+    record_audio_commands(api)
     with pytest.raises(PyEzvizError, match="10 and 100"):
         VOICE.set_value(api, "CAM001", value, data)
     api.set_dev_config_kv.assert_not_called()
@@ -260,7 +268,7 @@ async def test_real_service_ranges_executor_errors_and_runtime_capability_loss(
     def write(*_args: object) -> None:
         threads.append(get_ident())
 
-    api.set_dev_config_kv = MagicMock(side_effect=write)
+    record_audio_commands(api, MagicMock(side_effect=write))
     component = EntityComponent[NumberEntity](
         logging.getLogger(__name__), "number", hass
     )
@@ -328,6 +336,7 @@ def test_raw_nested_device_metadata_retains_the_screen_scale() -> None:
     assert number._alarm_volume_max(data) == 7
     assert number._is_desc_supported(data, DESCRIPTION)
     api = MagicMock(spec=EzvizClient)
+    record_audio_commands(api)
     DESCRIPTION.set_value(api, "CAM001", 80, data)
     api.set_dev_config_kv.assert_called_once_with(
         "CAM001", 2, "ChimeMusic", {**CHIME, "volume": 7}
@@ -370,7 +379,7 @@ async def test_microphone_service_preserves_siblings_and_uses_sdk_worker(
     def write(*_args: object) -> None:
         worker_threads.append(get_ident())
 
-    api.set_dev_config_kv = MagicMock(side_effect=write)
+    record_audio_commands(api, MagicMock(side_effect=write))
     component = EntityComponent[NumberEntity](
         logging.getLogger(__name__), "number", hass
     )

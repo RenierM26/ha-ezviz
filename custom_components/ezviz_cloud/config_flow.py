@@ -18,7 +18,7 @@ from pyezvizapi.exceptions import (
 )
 
 from homeassistant import config_entries
-from homeassistant.config_entries import HANDLERS, ConfigEntry, ConfigFlowResult
+from homeassistant.config_entries import HANDLERS, ConfigFlowResult
 from homeassistant.const import (
     CONF_PASSWORD,
     CONF_TIMEOUT,
@@ -100,7 +100,7 @@ class EzvizConfigFlow(config_entries.ConfigFlow):
     VERSION = VERSION
     MINOR_VERSION = CONFIG_ENTRY_MINOR_VERSION
 
-    _reauth_entry: ConfigEntry[Any]
+    _reauth_entry: EzvizConfigEntry
     _reauth_username: str
     _reauth_url: str
     _reauth_timeout: int

@@ -19,8 +19,9 @@ from .const import ATTR_TYPE_CLOUD, CONF_AUTH_REF, CONF_SDK_TOKEN, DOMAIN
 from .workers import create_critical_task
 
 if TYPE_CHECKING:
-    from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
+
+    from .runtime import EzvizConfigEntry
 
 PERSIST_TIMEOUT = 30
 
@@ -135,13 +136,13 @@ def credential_login(
         client.close_session()
 
 
-def _account(entry: ConfigEntry) -> str:
+def _account(entry: EzvizConfigEntry) -> str:
     identity = getattr(entry, "unique_id", None) or entry.entry_id
     return hashlib.sha256(str(identity).encode()).hexdigest()
 
 
 def compact_entry_data(
-    entry: ConfigEntry, api_url: str | None = None, login_name: str | None = None
+    entry: EzvizConfigEntry, api_url: str | None = None, login_name: str | None = None
 ) -> dict[str, Any]:
     """Public routing metadata only; retain a legacy login name only when necessary."""
     data = {
@@ -203,7 +204,7 @@ async def stage_login(hass: HomeAssistant, account: str, token: dict) -> str:
 class TokenPersistence:
     """One authoritative SDK snapshot, with shared locking and stale-owner rejection."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+    def __init__(self, hass: HomeAssistant, entry: EzvizConfigEntry) -> None:
         """Initialize the owner and its cached dependencies."""
         self._hass = hass
         self._entry = entry

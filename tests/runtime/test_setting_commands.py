@@ -12,6 +12,7 @@ import pytest
 from custom_components.ezviz_cloud import number, select, setting_writes
 from homeassistant.exceptions import HomeAssistantError
 
+from .audio_sdk import record_audio_commands
 from .test_setting_writes import controls, snapshot
 
 
@@ -54,7 +55,7 @@ def configured(hass, *, encoded=False, mode=2, category="IPC", layout="STATUS"):
     data.inventory_snapshot = current
     data.inventory_data = current.as_dict()
     data.data = {"CAM001": deepcopy(data.inventory_data["CAM001"])}
-    api.set_dev_config_kv = MagicMock(return_value=True)
+    record_audio_commands(api, MagicMock(return_value=True))
     api.set_detection_sensitivity = api.set_algorithm_param = MagicMock(return_value=True)
     return api, data
 
