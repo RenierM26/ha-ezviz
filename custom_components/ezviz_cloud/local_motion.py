@@ -1,4 +1,4 @@
-"""Receive opt-in Air Husky channel-one motion without polling the cloud."""
+"""Receive opt-in LAN channel-one motion without polling the cloud."""
 
 import asyncio
 from collections.abc import Callable, Mapping
@@ -6,34 +6,24 @@ from dataclasses import asdict, dataclass
 from ipaddress import IPv4Address
 import logging
 import re
-from typing import Any, override
+from typing import Any
 
+from pyezvizapi.constants import DeviceCatagories
 from pyezvizapi.push.lan import LanAlarmEvent, LanAlarmListener
 
-from homeassistant.components.binary_sensor import (
-    BinarySensorDeviceClass,
-    BinarySensorEntity,
-)
 from homeassistant.core import callback
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN
-from .entity import EzvizEntityIdMixin
 
 _LOGGER = logging.getLogger(__name__)
 CONF_LOCAL_MOTION = "local_motion"
 DEFAULT_PORT = 7200
 MOTION_HOLD_SECONDS = 30
-AIR_HUSKY_MODEL = "cv310-a0-1b2wfr"
 
 
 def supports_local_motion(data: Mapping[str, Any]) -> bool:
-    """Require the qualified hardware model, not the wider CV310 family."""
-    return (
-        str(data.get("device_sub_category", "")).strip().casefold().removeprefix("cs-")
-        == AIR_HUSKY_MODEL
-    )
+    """Offer opt-in to mains camera candidates; this does not probe port 8000."""
+    return data.get("device_category") == DeviceCatagories.CAMERA_DEVICE_CATEGORY.value
 
 
 def _private_ipv4(value: str) -> str:
@@ -158,41 +148,3 @@ class LocalMotion:
         if self._listener is not None:
             await self._listener.close()
             self._listener = None
-
-
-class EzvizLocalMotionSensor(EzvizEntityIdMixin, BinarySensorEntity):
-    """A local-only motion observation, independent of cloud availability."""
-
-    _attr_device_class = BinarySensorDeviceClass.MOTION
-    _attr_has_entity_name = True
-    _attr_should_poll = False
-    _attr_translation_key = "local_motion"
-
-    def __init__(self, motion: LocalMotion) -> None:
-        """Associate the sensor with the existing camera device."""
-        self._motion = motion
-        serial = motion.config.serial
-        self._attr_unique_id = f"{serial}_local_motion"
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
-
-    @property
-    @override
-    def available(self) -> bool:
-        """Report whether the receiver is listening, not camera liveness."""
-        return self._motion.available
-
-    @property
-    @override
-    def is_on(self) -> bool:
-        """Return the last motion state within the hold period."""
-        return self._motion.is_on
-
-    @override
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to the current owner, with automatic removal on unload."""
-        await super().async_added_to_hass()
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass, self._motion.signal, self.async_write_ha_state
-            )
-        )

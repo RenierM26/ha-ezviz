@@ -13,12 +13,15 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import DOMAIN
 from .coordinator import EzvizDataUpdateCoordinator
-from .entity import EzvizEntity, EzvizInventoryEntity
+from .entity import EzvizEntity, EzvizEntityIdMixin, EzvizInventoryEntity
 from .inventory import async_add_inventory_entities
-from .local_motion import EzvizLocalMotionSensor
+from .local_motion import LocalMotion
 from .migration import migrate_unique_ids_with_coordinator
 from .runtime import EzvizConfigEntry
 from .utility import passes_description_gates
@@ -185,3 +188,41 @@ class EzvizDetectorBinarySensor(EzvizInventoryEntity, BinarySensorEntity):
         if self.entity_description.key == "water_leak":
             return state.water_leak
         return None
+
+
+class EzvizLocalMotionSensor(EzvizEntityIdMixin, BinarySensorEntity):
+    """A local-only motion observation, independent of cloud availability."""
+
+    _attr_device_class = BinarySensorDeviceClass.MOTION
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_translation_key = "local_motion"
+
+    def __init__(self, motion: LocalMotion) -> None:
+        """Associate the sensor with the existing camera device."""
+        self._motion = motion
+        serial = motion.config.serial
+        self._attr_unique_id = f"{serial}_local_motion"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Report whether the receiver is listening, not camera liveness."""
+        return self._motion.available
+
+    @property
+    @override
+    def is_on(self) -> bool:
+        """Return the last motion state within the hold period."""
+        return self._motion.is_on
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to the current owner, with automatic removal on unload."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, self._motion.signal, self.async_write_ha_state
+            )
+        )

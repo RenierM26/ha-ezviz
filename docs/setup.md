@@ -75,7 +75,7 @@ A shared account can expose a device without granting every command or key-fetch
 permission. Availability/capability observations are not permission grants.
 
 On the upcoming release, see [Local motion](local-motion.md) for the optional
-Air Husky receiver. It is not part of published 0.4.2.
+LAN alarm receiver. It is not part of published 0.4.2.
 
 ## Camera settings
 

@@ -1,11 +1,11 @@
-"""Opt-in Air Husky listener lifecycle and HA motion state."""
+"""Opt-in LAN alarm listener lifecycle and HA motion state."""
 
 from unittest.mock import AsyncMock, Mock
 
 from pyezvizapi.push.lan import LanAlarmEvent
 import pytest
 
-from custom_components.ezviz_cloud import _setup_local_motion, local_motion
+from custom_components.ezviz_cloud import _setup_local_motion, binary_sensor, local_motion
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -13,7 +13,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from .test_local import flow_setup  # noqa: F401 - options flow fixture
 
 SERIAL = "A12345678"
-MODEL = "CS-CV310-A0-1B2WFR"
+MODEL = "CS-C3X"
 OPTIONS = {"serial": SERIAL, "bind_host": "192.168.1.2", "camera_host": "192.168.1.3", "port": 7200}
 
 
@@ -41,7 +41,7 @@ async def test_motion_refreshes_hold_without_retriggering_and_stops(hass, monkey
     factory = Mock(return_value=listener)
     monkeypatch.setattr(local_motion, "LanAlarmListener", factory)
     motion = local_motion.LocalMotion("test", local_motion.LocalMotionConfig.from_options(OPTIONS))
-    sensor = local_motion.EzvizLocalMotionSensor(motion)
+    sensor = binary_sensor.EzvizLocalMotionSensor(motion)
     sensor.hass = hass
     sensor.entity_id = "binary_sensor.test_local_motion"
     states = []
@@ -111,15 +111,15 @@ async def test_bind_failure_does_not_make_local_motion_available(monkeypatch, ca
     listener.close.assert_awaited_once()
 
 
-async def test_only_recognized_camera_gets_runtime_owner(hass, flow_setup):  # noqa: F811
+async def test_mains_camera_eligibility_does_not_depend_on_model(hass, flow_setup):  # noqa: F811
     entry, _, coordinator, _ = flow_setup
     runtime = entry.runtime_data
     runtime.local_motion = None
     try:
-        coordinator.data[SERIAL] = {"device_sub_category": "CV310"}
+        coordinator.data[SERIAL] = {"device_sub_category": MODEL, "device_category": "BatteryCamera"}
         _setup_local_motion(entry, runtime, OPTIONS)
         assert runtime.local_motion is None
-        coordinator.data[SERIAL]["device_sub_category"] = MODEL.lower()
+        coordinator.data[SERIAL]["device_category"] = "IPC"
         _setup_local_motion(entry, runtime, OPTIONS)
         assert runtime.local_motion.config.serial == SERIAL
     finally:
@@ -128,7 +128,7 @@ async def test_only_recognized_camera_gets_runtime_owner(hass, flow_setup):  # n
 
 async def test_options_opt_in_and_disable_preserve_existing_options(hass, flow_setup):  # noqa: F811
     entry, _, coordinator, reload = flow_setup
-    coordinator.data[SERIAL] = {"device_sub_category": MODEL, "name": "Air Husky"}
+    coordinator.data[SERIAL] = {"device_sub_category": MODEL, "device_category": "IPC", "name": "Test camera"}
     original = {"timeout": 35, "cameras": {"CAM001": {"future": 7}}}
     hass.config_entries.async_update_entry(entry, options=original)
     manager = hass.config_entries.options
@@ -160,7 +160,7 @@ async def test_options_opt_in_and_disable_preserve_existing_options(hass, flow_s
 
 async def test_options_revalidate_selection_against_live_inventory(hass, flow_setup):  # noqa: F811
     entry, _, coordinator, reload = flow_setup
-    coordinator.data[SERIAL] = {"device_sub_category": MODEL, "name": "Air Husky"}
+    coordinator.data[SERIAL] = {"device_sub_category": MODEL, "device_category": "IPC", "name": "Test camera"}
     hass.config_entries.async_update_entry(entry, options={"local_motion": "invalid imported value"})
     manager = hass.config_entries.options
     try:

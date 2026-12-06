@@ -39,7 +39,7 @@ of the shared 30-second cloud poll; this is not a local-only integration.
 
 ## Features and limits
 
-- [Local motion](docs/local-motion.md) is an opt-in, separate channel-1 sensor for the Air Husky.
+- [Local motion](docs/local-motion.md) is an opt-in channel-1 sensor for compatible mains-powered cameras.
 
 - Existing camera platforms and stable entity/action identities are retained,
   except the [retired legacy image-URL sensor](docs/upgrading.md#breaking-change-legacy-alarm-image-url-sensor-removed).

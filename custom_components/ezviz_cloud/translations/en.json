@@ -814,7 +814,7 @@
             },
             "local_motion": {
                 "title": "Local motion",
-                "description": "Optional Air Husky channel 1 receiver. Use only on a trusted local network; do not expose the port to the internet. The camera alarm destination must be configured separately.",
+                "description": "Optional channel 1 receiver for mains-powered cameras with TCP 8000 alarm-destination support. Verify motion uploads on your model. Use only on a trusted local network; do not expose the port to the internet. The camera alarm destination must be configured separately.",
                 "data": {
                     "serial": "Camera",
                     "bind_host": "Home Assistant LAN IPv4 address",

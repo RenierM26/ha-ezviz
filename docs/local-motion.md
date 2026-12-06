@@ -1,20 +1,29 @@
-# Air Husky local motion (unreleased)
+# LAN local motion (unreleased)
 
-The optional **Local motion** binary sensor listens for channel 1 motion uploads
-from one Air Husky (**CS-CV310-A0-1B2WFR**) per EZVIZ account entry. The existing
-cloud motion entity does not change. The integration still needs its normal
-cloud login and initial inventory.
+Configuring an alarm-upload destination via the TCP **8000** command service is
+a standard Hikvision/EZVIZ feature on mains-powered cameras that expose it.
+Home Assistant offers opt-in **Local motion** for mains camera candidates in
+your EZVIZ account, not just the Air Husky. It does not probe port 8000, detect
+support automatically, or write to the camera. Battery cameras and doorbells
+are not offered.
+
+**Tested on Air Husky (CS-CV310-A0-1B2WFR).** TCP 8000 is the camera's
+configuration port, not the receiver port, and does not guarantee a compatible
+upload format. The current SDK accepts the observed channel-1 motion format;
+other models must be verified individually. Unsupported uploads are ignored.
+One camera can be selected per account entry. Cloud login and initial inventory
+are still required, and existing cloud motion is unchanged.
 
 1. Use stable, private IPv4 addresses for Home Assistant and the camera (for
    example, DHCP reservations). In the EZVIZ integration's **Configure →
-   Local motion**, select the Air Husky, enter both addresses and choose an unused
+   Local motion**, select the camera, enter both addresses and choose an unused
    TCP port (default **7200**). The bind address must exist on the host/interface
    visible to Home Assistant; container deployments must make the endpoint
    reachable from the camera. Each enabled account needs a distinct endpoint.
 2. Check that the **Local motion** sensor is available before redirecting any
    traffic. If it is unavailable, check the address and port and reload the
-   integration. If the menu does not appear, check whether the inventory reports
-   the exact model above; a generic CV310 identifier does not enable this feature.
+   integration. The menu is offered when the account reports a mains
+   camera candidate or has saved local-motion options.
 3. Separately, record the camera's current alarm destination and explicitly
    configure the camera to upload to the Home Assistant endpoint. The integration
    does **not** set or restore this destination. See the
@@ -30,8 +39,8 @@ The receiver is **not authenticated**. Use a trusted LAN, firewall the listener
 to the camera where possible, and never port-forward it to the internet. Do not
 rely on this sensor alone for security or safety. To opt out, restore the
 camera's previous destination if you changed it and select **Disabled** in the
-integration options. Other camera models, events and channels are not supported.
+integration options. Other event types and channels are not supported.
 
-The integration needs an end-to-end test on a physical Air Husky before release.
-Verify exact model discovery, the on/hold/off cycle, continued cloud motion,
-reload, disable, and destination rollback on a test Home Assistant installation.
+The Air Husky test does not qualify other models. When validating another
+camera, check the on/hold/off cycle, continued cloud motion, reload, disable,
+and destination rollback.

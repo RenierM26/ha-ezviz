@@ -32,7 +32,7 @@ instead require the exact pin in
 requiring it to match the manifest minimum.
 
 The two profiles currently pin the same SDK: 2.9.0 was promoted from candidate to
-baseline for the Air Husky listener. The candidate profile remains available for
+baseline for the LAN alarm listener. The candidate profile remains available for
 qualifying the next SDK version.
 
 Fast tooling pins are shared by local/editor setup and fast CI. This is **not** a full

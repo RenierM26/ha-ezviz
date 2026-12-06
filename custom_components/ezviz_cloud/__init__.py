@@ -251,7 +251,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EzvizConfigEntry) -> boo
 def _setup_local_motion(
     entry: EzvizConfigEntry, runtime: RuntimeCleanup, saved: Mapping[str, Any]
 ) -> None:
-    """Enable only an explicitly configured, currently recognized camera."""
+    """Enable only an explicitly configured, eligible camera."""
     try:
         config = LocalMotionConfig.from_options(saved)
     except ValueError:

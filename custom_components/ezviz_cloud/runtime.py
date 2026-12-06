@@ -6,13 +6,13 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from homeassistant.config_entries import ConfigEntry
 
+from .local_motion import LocalMotion
 from .workers import create_critical_task, create_executor_task
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
     from .coordinator import EzvizDataUpdateCoordinator
-    from .local_motion import LocalMotion
     from .mqtt import EzvizMqttHandler
 
 _LOGGER = logging.getLogger(__name__)

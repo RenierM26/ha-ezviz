@@ -2,8 +2,7 @@
 
 ## Unreleased
 
-- Add an opt-in Local motion sensor for the Air Husky (CS-CV310-A0-1B2WFR),
-  channel 1. The listener requires SDK 2.9.0, now the minimum for this branch.
+- Add an opt-in Local motion sensor for compatible mains-powered cameras, channel 1. The listener requires SDK 2.9.0, now the minimum for this branch.
 
 - Qualify Home Assistant 2026.11.3 and 2026.12.0.
 - **Breaking:** The upcoming release requires Home Assistant 2026.11.3 or later.

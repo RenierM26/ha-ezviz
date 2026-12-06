@@ -102,7 +102,7 @@ class EzvizOptionsFlowHandler(OptionsFlowWithReload):
 
     @callback
     def _local_motion_cameras(self) -> dict[str, str]:
-        """List qualified cameras from the current entry only."""
+        """List eligible camera candidates from the current entry only."""
         runtime = getattr(self.config_entry, "runtime_data", None)
         if runtime is None or runtime.coordinator.shutting_down:
             return {}
@@ -115,7 +115,7 @@ class EzvizOptionsFlowHandler(OptionsFlowWithReload):
     async def async_step_local_motion(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Opt in to one Air Husky listener endpoint without contacting the camera."""
+        """Opt in to one local motion listener endpoint without contacting the camera."""
         cameras = self._local_motion_cameras()
         options = dict(self.config_entry.options)
         saved = options.get(CONF_LOCAL_MOTION, {})
