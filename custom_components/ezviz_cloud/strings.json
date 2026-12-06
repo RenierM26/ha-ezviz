@@ -575,6 +575,9 @@
       "flicker_light_on_movement": {
         "name": "Flicker light on movement"
       },
+      "outlet_power_recovery": {
+        "name": "Outlet power-loss recovery"
+      },
       "human_activated_light": {
         "name": "Human-activated light"
       },

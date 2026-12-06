@@ -494,6 +494,9 @@
             "people_detection_mode": {
                 "name": "People detection mode"
             },
+            "outlet_power_recovery": {
+              "name": "Outlet power-loss recovery"
+            },
             "human_activated_light": {
                 "name": "Human-activated light"
             },

@@ -13,6 +13,7 @@ import custom_components
 from custom_components.ezviz_cloud import binary_sensor, sensor, switch
 from custom_components.ezviz_cloud.const import DOMAIN
 from custom_components.ezviz_cloud.coordinator import EzvizDataUpdateCoordinator
+from pyezvizapi.devices.snapshot import DeviceCapabilities, PlugState
 from pyezvizapi.exceptions import PyEzvizError
 import pytest
 from requests import PreparedRequest, Response
@@ -536,3 +537,31 @@ async def test_queued_human_light_write_rechecks_capability_after_poll(
     with pytest.raises(HomeAssistantError, match="switch route is unavailable"):
         await task
     assert hass.states.get(entity_id).state == "unavailable"
+
+
+@pytest.mark.parametrize(
+    ("channel_rows", "expected"),
+    [
+        ([], None),
+        ([{"channelNo": 1, "enable": "0"}], False),
+        ([{"channelNo": 1, "enable": None}], None),
+        ([{"channelNo": 2, "enable": 1}], None),
+        ([{"channelNo": 1, "enable": 0}, {"channelNo": 1, "enable": 1}], None),
+    ],
+)
+def test_outlet_recovery_uses_only_explicit_channel_one(
+    channel_rows: list[dict[str, Any]], expected: bool | None
+) -> None:
+    """Never substitute the relay or sibling-channel readback."""
+
+    values = {
+        "status": 1,
+        "is_on": True,
+        "supportExt": {"189": "1"},
+        "SWITCH": [
+            {"type": 600, "channelNo": 0, "enable": 1},
+            *[{"type": 600, **row} for row in channel_rows],
+        ],
+    }
+    state = PlugState("test", "plug", values, DeviceCapabilities(frozenset()))
+    assert switch._outlet_recovery_state(state) is expected

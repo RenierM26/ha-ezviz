@@ -20,14 +20,15 @@ queued write. The only write is the SDK's modern channel-1 switch command: no
 different channel or legacy route is tried if it fails. An acknowledgement does
 not change the displayed value; the next successful observation does.
 
+Outlet power-loss recovery is an optional configuration switch. Enabling it
+can re-energize the outlet after an outage if the relay was previously on.
+It requires an online plug advertising capability 189 and an unambiguous
+switch 600 observation on channel 1. Only channel 1 is written. SDK 2.9.1
+preserves these rows; with older SDKs the entity is not offered. The relay
+entity and SDK minimum are unchanged.
+
 ## What remains gated
 
-- **Outlet power-loss recovery:** the app uses switch 600 on the selected channel
-  (default 1). The released SDKs qualified here do not preserve the raw
-  channel-1 recovery observation in plug snapshots. The SDK readback change
-  has merged in [pyEzvizApi #514](https://github.com/RenierM26/pyEzvizApi/pull/514)
-  but is not released or required by this integration. No outlet-recovery
-  entity is added here.
 - **Plug power/energy and detector controls:** require model evidence for the
   measurements and units, or the exact read/write route and allowed values. Do
   not turn observed detector configuration or raw alarm codes into controls.

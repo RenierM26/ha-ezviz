@@ -326,6 +326,15 @@ def _human_light_state(data: dict[str, Any]) -> bool | None:
     )
     if integer_code(mode) != 3 or not _not_reported_shared(data):
         return None
+    return _explicit_channel_one_switch(
+        data, DeviceSwitchType.DEVICE_HUMAN_RELATE_LIGHT
+    )
+
+
+def _explicit_channel_one_switch(
+    data: Mapping[str, Any], switch_type: DeviceSwitchType
+) -> bool | None:
+    """Read an explicit, unambiguous channel-one switch observation."""
     rows = data.get("SWITCH")
     if not isinstance(rows, (list, tuple)):
         return None
@@ -336,7 +345,7 @@ def _human_light_state(data: dict[str, Any]) -> bool | None:
         for row in rows
         if isinstance(row, Mapping)
         and type(row.get("type")) is int
-        and row["type"] == DeviceSwitchType.DEVICE_HUMAN_RELATE_LIGHT.value
+        and row["type"] == switch_type.value
         and integer_code(row.get("channelNo")) == 1
     }
     return observations.pop() if len(observations) == 1 else None
@@ -913,15 +922,80 @@ class EzvizInventoryPlug(EzvizInventoryEntity, SwitchEntity):
         await async_set_power(self, False)
 
 
+def _outlet_recovery_state(state: DeviceState | None) -> bool | None:
+    """Read the recovery setting from the same channel used for writes."""
+    if not isinstance(state, PlugState) or state.online is not True:
+        return None
+    data = state.values
+    support = data.get("supportExt")
+    if not isinstance(support, Mapping) or integer_code(support.get("189")) != 1:
+        return None
+    if not _not_reported_shared(state.as_dict()):
+        return None
+    return _explicit_channel_one_switch(data, DeviceSwitchType.OUTLET_RECOVER)
+
+
+class EzvizOutletRecovery(EzvizInventoryEntity, SwitchEntity):
+    """Restore the relay's previous state after an interruption."""
+
+    _attr_translation_key = "outlet_power_recovery"
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, coordinator: EzvizDataUpdateCoordinator, serial: str) -> None:
+        """Initialize the optional configuration switch."""
+        super().__init__(coordinator, serial)
+        self._attr_unique_id = f"{serial}_outlet_power_recovery"
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """Report recovery readback, independent of relay power."""
+        return _outlet_recovery_state(self.device_state)
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Require current, usable channel-one data."""
+        return super().available and self.is_on is not None
+
+    def _prepare_recovery(self, on: bool) -> SettingCommand:
+        if not self.available:
+            raise HomeAssistantError("EZVIZ outlet power recovery is unavailable")
+        return SettingCommand(
+            self.coordinator.ezviz_client.set_switch_v3,
+            (self.serial, DeviceSwitchType.OUTLET_RECOVER.value, on, 1),
+        )
+
+    async def _async_set_recovery(self, on: bool) -> None:
+        try:
+            await self.async_write_setting(prepare=lambda: self._prepare_recovery(on))
+        except (HTTPError, PyEzvizError, InvalidHost, OSError, TimeoutError) as err:
+            raise request_error("Set outlet power recovery", err) from err
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable recovery through the shared writer."""
+        await self._async_set_recovery(True)
+
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disable recovery through the shared writer."""
+        await self._async_set_recovery(False)
+
+
 def plug_entities(
     coordinator: EzvizDataUpdateCoordinator, serial: str, state: DeviceState
-) -> list[EzvizInventoryPlug]:
-    """Create an on/off plug only with a known power state."""
-    return (
-        [EzvizInventoryPlug(coordinator, serial)]
-        if isinstance(state, PlugState) and state.is_on is not None
-        else []
-    )
+) -> list[EzvizInventoryPlug | EzvizOutletRecovery]:
+    """Discover relay power and recovery independently."""
+    entities: list[EzvizInventoryPlug | EzvizOutletRecovery] = []
+    if isinstance(state, PlugState) and state.is_on is not None:
+        entities.append(EzvizInventoryPlug(coordinator, serial))
+    if _outlet_recovery_state(state) is not None and coordinator.device_is_current(
+        serial
+    ):
+        entities.append(EzvizOutletRecovery(coordinator, serial))
+    return entities
 
 
 class EzvizRtspSwitch(
