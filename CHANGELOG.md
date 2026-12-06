@@ -9,7 +9,9 @@
 - Add an opt-in Human-activated light switch only for cameras reporting the
   matching mode and a known channel-1 state. Existing switch routes are unchanged.
 
-- Qualify Home Assistant 2026.11.3 and 2026.12.0 with SDK 2.8.0 and 2.9.0.
+- Add opt-in outlet power-loss recovery for plugs that report support and
+  unambiguous channel-1 readback. The existing relay switch is unchanged.
+- Require published SDK 2.9.1 for its channel-specific plug switch observations.
 - **Breaking:** The upcoming release requires Home Assistant 2026.11.3 or later.
   Upgrade Home Assistant first or stay on EZVIZ 0.4.2.
 

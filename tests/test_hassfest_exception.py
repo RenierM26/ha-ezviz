@@ -1,6 +1,7 @@
 """Keep the single custom-only dependency waiver narrow and fail-closed."""
 
 import importlib.util
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,10 +15,15 @@ CHECK = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CHECK)
 
 
+def test_waiver_matches_manifest_requirement():
+    path = Path(__file__).resolve().parents[1] / "custom_components/ezviz_cloud/manifest.json"
+    assert json.loads(path.read_text())["requirements"] == [CHECK.EXPECTED_REQUIREMENT]
+
+
 def integration(**overrides):
     return SimpleNamespace(**({
         "core": False, "domain": "ezviz_cloud",
-        "requirements": ["pyezvizapi>=2.8.0"], "errors": [],
+        "requirements": ["pyezvizapi>=2.9.1"], "errors": [],
     } | overrides))
 
 
@@ -58,8 +64,9 @@ def test_expected_conflict_does_not_hide_an_additional_failure():
     ({"requirements": ["pyezvizapi>=2.3.0"]}, error()),
     ({"requirements": ["pyezvizapi>=2.5.0"]}, error()),
     ({"requirements": ["pyezvizapi>=2.5.1"]}, error()),
-    ({}, error(CHECK.EXPECTED_ERROR.replace(">=2.8.0", ">=2.1.0"))),
-    ({"requirements": ["pyezvizapi>=2.8.0", "other>=1"]}, error()),
+    ({"requirements": ["pyezvizapi>=2.8.0"]}, error()),
+    ({}, error(CHECK.EXPECTED_ERROR.replace(">=2.9.1", ">=2.1.0"))),
+    ({"requirements": ["pyezvizapi>=2.9.1", "other>=1"]}, error()),
     ({}, error(CHECK.EXPECTED_ERROR.replace("==1.0.5.0", "==1.0.5.1"))),
     ({}, error(plugin="manifest")),
 ])

@@ -21,7 +21,7 @@ Read the [0.4.2 change notes](CHANGELOG.md#042) and
 | --- | --- |
 | Home Assistant | 2026.11.3 minimum on this branch; native CI also tests 2026.12.0 |
 | Python | 3.14.2+; HA manages Python on OS/Container installations |
-| SDK | Published `pyezvizapi>=2.8.0`; CI qualifies exactly 2.8.0 |
+| SDK | Published `pyezvizapi>=2.9.1`; CI qualifies exactly 2.9.1 |
 | Built-in/custom coexistence | **Not supported/qualified:** built-in EZVIZ pins a conflicting SDK version |
 
 Cloud login and initial polling must succeed. Local RTSP requires a model that

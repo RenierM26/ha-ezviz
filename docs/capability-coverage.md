@@ -23,9 +23,9 @@ not change the displayed value; the next successful observation does.
 Outlet power-loss recovery is an optional configuration switch. Enabling it
 can re-energize the outlet after an outage if the relay was previously on.
 It requires an online plug advertising capability 189 and an unambiguous
-switch 600 observation on channel 1. Only channel 1 is written. SDK 2.9.1
-preserves these rows; with older SDKs the entity is not offered. The relay
-entity and SDK minimum are unchanged.
+switch 600 observation on channel 1. Only channel 1 is written. The integration
+now requires SDK 2.9.1, which preserves these rows. The existing relay entity
+is unchanged.
 
 ## What remains gated
 
