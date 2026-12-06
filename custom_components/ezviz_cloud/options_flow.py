@@ -49,11 +49,18 @@ from .const import (
 )
 from .credentials import CameraOptionsConflict, build_camera_options, camera_options
 from .flow_validation import validate_timeout
-from .local import CONF_LOCAL_CONTROL_AUTH, LocalControlAuth, local_controls_eligible
+from .local import (
+    CONF_LOCAL_CONTROL_AUTH,
+    LocalControlAuth,
+    alarm_destination,
+    local_controls_eligible,
+    replace_alarm_destination,
+)
 from .local_motion import (
     CONF_LOCAL_MOTION,
-    DEFAULT_PORT,
     LocalMotionConfig,
+    async_discover_motion,
+    previous_destination,
     supports_local_motion,
 )
 
@@ -80,6 +87,7 @@ class EzvizOptionsFlowHandler(OptionsFlowWithReload):
 
     def __init__(self, config_entry: EzvizConfigEntry) -> None:
         """Initialize options flow."""
+        self._motion_pending: tuple[RuntimeCleanup, dict[str, Any]] | None = None
         self._cam_serial: str
         self._camera_baseline: dict[str, Any] = {}
         self.lens_baseline: dict[str, Any] = {}
@@ -115,29 +123,70 @@ class EzvizOptionsFlowHandler(OptionsFlowWithReload):
     async def async_step_local_motion(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Opt in to one local motion listener endpoint without contacting the camera."""
+        """Select a camera; resolve addresses and verify control credentials automatically."""
         cameras = self._local_motion_cameras()
-        options = dict(self.config_entry.options)
-        saved = options.get(CONF_LOCAL_MOTION, {})
+        saved = self.config_entry.options.get(CONF_LOCAL_MOTION, {})
         current = saved if isinstance(saved, Mapping) else {}
+        selected = current.get("serial")
         errors: dict[str, str] = {}
         if user_input is not None:
-            if user_input.get("serial") == "disabled":
-                options.pop(CONF_LOCAL_MOTION, None)
-                return self.async_create_entry(title="", data=options)
-            if user_input.get("serial") not in cameras:
-                errors["serial"] = "local_motion_camera_unavailable"
-            else:
-                try:
-                    config = LocalMotionConfig.from_options(user_input)
-                except ValueError:
-                    errors["base"] = "local_motion_invalid"
+            serial = user_input["serial"]
+            runtime: RuntimeCleanup | None = getattr(
+                self.config_entry, "runtime_data", None
+            )
+            if runtime is None or runtime.coordinator.shutting_down:
+                return self.async_abort(reason="integration_unavailable")
+            owner = runtime
+            try:
+                if serial == "disabled":
+                    if selected:
+                        config = LocalMotionConfig.from_options(current)
+                        await self.coordinator.local_device(
+                            config.serial
+                        ).async_execute(
+                            replace_alarm_destination,
+                            (config.bind_host, config.port),
+                            previous_destination(current),
+                        )
+                    return self._save_motion(None)
+                if serial not in cameras:
+                    errors["serial"] = "local_motion_camera_unavailable"
+                elif selected and selected != serial:
+                    errors["base"] = "local_motion_disable_first"
+                elif selected == serial:
+                    return self.async_abort(reason="local_motion_already_enabled")
                 else:
-                    options[CONF_LOCAL_MOTION] = config.as_options()
-                    return self.async_create_entry(title="", data=options)
+                    config = await async_discover_motion(
+                        self.hass, serial, self.coordinator.data[serial].get("local_ip")
+                    )
+                    prior = await self.coordinator.local_device(serial).async_execute(
+                        alarm_destination
+                    )
+                    if (
+                        getattr(self.config_entry, "runtime_data", None) is not runtime
+                        or owner.coordinator.shutting_down
+                        or self.config_entry.options.get(CONF_LOCAL_MOTION) is not None
+                    ):
+                        return self.async_abort(reason="integration_unavailable")
+                    options = config.as_options() | {
+                        "previous_host": prior[0],
+                        "previous_port": prior[1],
+                    }
+                    previous_destination(options)
+                    if prior not in ((None, None), (config.bind_host, config.port)):
+                        self._motion_pending = owner, options
+                        return await self.async_step_local_motion_confirm()
+                    return self._save_motion(options)
+            except (
+                KeyError,
+                TypeError,
+                ValueError,
+                OSError,
+                PyEzvizError,
+                HomeAssistantError,
+            ):
+                errors["base"] = "local_motion_setup_failed"
 
-        defaults = user_input if user_input is not None else current
-        selected = defaults.get("serial")
         return self.async_show_form(
             step_id=CONF_LOCAL_MOTION,
             data_schema=probatio.Schema(
@@ -157,20 +206,51 @@ class EzvizOptionsFlowHandler(OptionsFlowWithReload):
                             mode=selector.SelectSelectorMode.DROPDOWN,
                             translation_key="local_motion_camera",
                         )
-                    ),
-                    probatio.Optional(
-                        "bind_host", default=defaults.get("bind_host", "")
-                    ): str,
-                    probatio.Optional(
-                        "camera_host", default=defaults.get("camera_host", "")
-                    ): str,
-                    probatio.Required(
-                        "port", default=defaults.get("port", DEFAULT_PORT)
-                    ): int,
+                    )
                 }
             ),
             errors=errors,
         )
+
+    async def async_step_local_motion_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Require explicit confirmation before replacing another destination."""
+        if self._motion_pending is None:
+            return self.async_abort(reason="integration_unavailable")
+        runtime, options = self._motion_pending
+        if (
+            getattr(self.config_entry, "runtime_data", None) is not runtime
+            or runtime.coordinator.shutting_down
+            or options["serial"] not in self._local_motion_cameras()
+            or self.config_entry.options.get(CONF_LOCAL_MOTION) is not None
+        ):
+            return self.async_abort(reason="integration_unavailable")
+        if user_input is not None:
+            self._motion_pending = None
+            if user_input.get("replace_destination") is True:
+                return self._save_motion(options)
+            return await self.async_step_local_motion()
+        return self.async_show_form(
+            step_id="local_motion_confirm",
+            description_placeholders={
+                "previous": f"{options['previous_host']}:{options['previous_port']}",
+                "destination": f"{options['bind_host']}:{options['port']}",
+            },
+            data_schema=probatio.Schema(
+                {probatio.Required("replace_destination", default=False): bool}
+            ),
+        )
+
+    @callback
+    def _save_motion(self, motion: dict[str, Any] | None) -> ConfigFlowResult:
+        """Preserve unrelated options and let the normal entry reload own setup."""
+        options = dict(self.config_entry.options)
+        if motion is None:
+            options.pop(CONF_LOCAL_MOTION, None)
+        else:
+            options[CONF_LOCAL_MOTION] = motion
+        return self.async_create_entry(title="", data=options)
 
     async def async_step_camera_menu(
         self, user_input: dict[str, Any] | None = None

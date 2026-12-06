@@ -1,6 +1,5 @@
 """Receive opt-in LAN channel-one motion without polling the cloud."""
 
-import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from ipaddress import IPv4Address
@@ -11,14 +10,14 @@ from typing import Any
 from pyezvizapi.constants import DeviceCatagories
 from pyezvizapi.push.lan import LanAlarmEvent, LanAlarmListener
 
-from homeassistant.core import callback
+from homeassistant.components import network
+from homeassistant.core import HomeAssistant, callback
 
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 CONF_LOCAL_MOTION = "local_motion"
 DEFAULT_PORT = 7200
-MOTION_HOLD_SECONDS = 30
 
 
 def supports_local_motion(data: Mapping[str, Any]) -> bool:
@@ -50,7 +49,7 @@ class LocalMotionConfig:
 
     @classmethod
     def from_options(cls, options: Mapping[str, Any]) -> LocalMotionConfig:
-        """Validate both the form submission and restored options before binding."""
+        """Validate discovered addresses and restored options before binding."""
         serial, bind_host, camera_host, port = (
             options.get(key) for key in ("serial", "bind_host", "camera_host", "port")
         )
@@ -73,20 +72,47 @@ class LocalMotionConfig:
         return asdict(self)
 
 
+async def async_discover_motion(
+    hass: HomeAssistant, serial: str, camera_host: Any
+) -> LocalMotionConfig:
+    """Choose HA's route to the discovered private camera IPv4 address."""
+    if not isinstance(camera_host, str):
+        raise TypeError("Camera has no LAN address")
+    host = _private_ipv4(camera_host)
+    bind_host = await network.async_get_source_ip(hass, target_ip=host)
+    return LocalMotionConfig.from_options(
+        {
+            "serial": serial,
+            "camera_host": host,
+            "bind_host": bind_host,
+            "port": DEFAULT_PORT,
+        }
+    )
+
+
+def previous_destination(options: Mapping[str, Any]) -> tuple[str | None, int | None]:
+    """Validate the saved rollback destination before using it."""
+    host, port = options["previous_host"], options["previous_port"]
+    if host is None and port is None:
+        return None, None
+    if not isinstance(host, str) or type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("Invalid saved alarm destination")
+    return str(IPv4Address(host)), port
+
+
 class LocalMotion:
-    """Own the listener and quiet timer for a single loaded config entry."""
+    """Own the listener for a single loaded config entry."""
 
     def __init__(self, entry_id: str, config: LocalMotionConfig) -> None:
         """Initialize the entry-scoped receiver and its inactive state."""
         self.config = config
         self.signal = f"{DOMAIN}_local_motion_{entry_id}"
         self.available = False
-        self.is_on = False
+        self.received = False
         self._stopped = False
-        self._cancel_hold: Callable[[], None] | None = None
         self._listener: LanAlarmListener | None = None
 
-    async def async_start(self, notify: Callable[[], None]) -> None:
+    async def async_start(self, notify: Callable[[bool], None]) -> None:
         """Start without making a failed LAN bind a cloud setup failure."""
 
         @callback
@@ -98,24 +124,8 @@ class LocalMotion:
                 or event.kind != "motion"
             ):
                 return
-            if self._cancel_hold is not None:
-                self._cancel_hold()
-
-            @callback
-            def clear_motion() -> None:
-                self._cancel_hold = None
-                if self.available:
-                    self.is_on = False
-                    notify()
-
-            self._cancel_hold = (
-                asyncio.get_running_loop()
-                .call_later(MOTION_HOLD_SECONDS, clear_motion)
-                .cancel
-            )
-            if not self.is_on:
-                self.is_on = True
-                notify()
+            self.received = True
+            notify(True)
 
         if self._stopped:
             return
@@ -136,15 +146,12 @@ class LocalMotion:
         else:
             if not self._stopped:
                 self.available = True
-                notify()
+                notify(False)
 
     async def async_stop(self) -> None:
-        """Ignore late uploads, cancel the hold and release the socket."""
+        """Ignore late uploads and release the socket."""
         self._stopped = True
-        self.available = self.is_on = False
-        if self._cancel_hold is not None:
-            self._cancel_hold()
-            self._cancel_hold = None
+        self.available = False
         if self._listener is not None:
             await self._listener.close()
             self._listener = None

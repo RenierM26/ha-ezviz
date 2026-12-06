@@ -85,7 +85,9 @@ def dual(
         {"resourceIdentifier": "Video_1", "localIndex": "2"},
     ]
     coordinator.inventory_data = {"CAM001": dict(coordinator.data["CAM001"])}
-    coordinator.config_entry.runtime_data = SimpleNamespace(coordinator=coordinator)
+    coordinator.config_entry.runtime_data = SimpleNamespace(
+        coordinator=coordinator, local_motion=None
+    )
     return coordinator, legacy, sent
 
 

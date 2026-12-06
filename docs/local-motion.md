@@ -1,46 +1,40 @@
 # LAN local motion (unreleased)
 
-Configuring an alarm-upload destination via the TCP **8000** command service is
-a standard Hikvision/EZVIZ feature on mains-powered cameras that expose it.
-Home Assistant offers opt-in **Local motion** for mains camera candidates in
-your EZVIZ account, not just the Air Husky. It does not probe port 8000, detect
-support automatically, or write to the camera. Battery cameras and doorbells
-are not offered.
+**Local motion** is an opt-in Home Assistant event entity for compatible
+mains-powered Hikvision/EZVIZ cameras. It leaves cloud motion unchanged.
+The camera needs to support alarm-destination configuration via TCP **8000**
+and send a channel-1 motion upload recognizable by the current SDK. The
+**Air Husky (CS-CV310-A0-1B2WFR)** is the only model tested so far. Battery
+cameras and doorbells are not offered.
 
-**Tested on Air Husky (CS-CV310-A0-1B2WFR).** TCP 8000 is the camera's
-configuration port, not the receiver port, and does not guarantee a compatible
-upload format. The current SDK accepts the observed channel-1 motion format;
-other models must be verified individually. Unsupported uploads are ignored.
-One camera can be selected per account entry. Cloud login and initial inventory
-are still required, and existing cloud motion is unchanged.
+1. If you haven't already, configure and validate the camera's **Local LAN
+   control** credential in **Camera Settings**. Local motion reuses that
+   credential; it never guesses or tries a different one.
+2. Open **Configure → Local motion** and select a camera. Home Assistant
+   gets the camera's IPv4 address from inventory and uses its network route
+   to pick the listening address. There are no manual IP or port fields.
+3. If the camera already has a different alarm destination, confirm before
+   replacing it. The integration reserves TCP **7200** on Home Assistant
+   before writing and verifying the camera setting. One camera may be
+   selected per account entry; the receiver endpoint must be free.
+4. Trigger motion and check the event entity. Its `delivery` attribute changes
+   from `waiting` to `verified` on the first accepted upload. Each accepted
+   upload emits a `motion` event. Camera retries may emit repeats because
+   there is no unique incident ID. No motion-clear or hold timer is synthesized.
 
-1. Use stable, private IPv4 addresses for Home Assistant and the camera (for
-   example, DHCP reservations). In the EZVIZ integration's **Configure →
-   Local motion**, select the camera, enter both addresses and choose an unused
-   TCP port (default **7200**). The bind address must exist on the host/interface
-   visible to Home Assistant; container deployments must make the endpoint
-   reachable from the camera. Each enabled account needs a distinct endpoint.
-2. Check that the **Local motion** sensor is available before redirecting any
-   traffic. If it is unavailable, check the address and port and reload the
-   integration. The menu is offered when the account reports a mains
-   camera candidate or has saved local-motion options.
-3. Separately, record the camera's current alarm destination and explicitly
-   configure the camera to upload to the Home Assistant endpoint. The integration
-   does **not** set or restore this destination. See the
-   [SDK's alarm-destination notes](https://github.com/RenierM26/pyEzvizApi/blob/v2.9.0/docs/lc1c-lan-commands.md#read-the-primary-alarm-destination-air-husky).
-   Do not replace a destination you still depend on.
-4. Trigger physical motion and check both local and cloud behavior. Each accepted
-   upload turns on the local sensor or extends its 30-second hold; it does not
-   retrigger an on-state. Turning off means no recent accepted upload, not that
-   the camera reported clear. Availability means the listener bound successfully,
-   not that the camera is online or sending.
+Use the receiver only on a trusted LAN. Matching the expected IP and serial
+is not authentication. Never expose TCP 7200 to the internet or depend on
+this entity alone for safety or security. Cloud login and initial inventory
+remain required. A container must expose its selected LAN address to the camera;
+a stable HA LAN address is recommended.
 
-The receiver is **not authenticated**. Use a trusted LAN, firewall the listener
-to the camera where possible, and never port-forward it to the internet. Do not
-rely on this sensor alone for security or safety. To opt out, restore the
-camera's previous destination if you changed it and select **Disabled** in the
-integration options. Other event types and channels are not supported.
+Choose **Disabled** to restore the saved prior destination and stop listening.
+If the camera is unreachable or someone changed its destination elsewhere,
+the integration will not overwrite it or discard the saved rollback record.
+Correct the camera state first, then retry. Disable local motion before
+deleting the account entry or changing the HA receiver's address. When inventory
+reports a new valid camera address, the entry reloads to use it without changing
+the event entity ID.
 
-The Air Husky test does not qualify other models. When validating another
-camera, check the on/hold/off cycle, continued cloud motion, reload, disable,
-and destination rollback.
+The automatic setup and rollback flow still needs a physical-camera test.
+The earlier Air Husky test verified uploads, not the new automation.

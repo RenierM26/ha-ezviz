@@ -143,3 +143,31 @@ class LocalDevice:
                 )
 
         return await self.account.async_execute_owned(operation)
+
+
+def alarm_destination(
+    config: LocalDeviceConfig, serial: str
+) -> tuple[str | None, int | None]:
+    """Read the camera's primary alarm destination over the existing LAN profile."""
+    destination = config.client(serial).alarm_destination()
+    return destination.host_ipv4, destination.port
+
+
+def replace_alarm_destination(
+    config: LocalDeviceConfig,
+    serial: str,
+    expected: tuple[str | None, int | None],
+    target: tuple[str | None, int | None],
+) -> None:
+    """Do not overwrite an intervening user change; verify the requested destination."""
+    client = config.client(serial)
+    before = client.alarm_destination()
+    current = (before.host_ipv4, before.port)
+    if current == target:
+        return
+    if current != expected:
+        raise PyEzvizError("Camera alarm destination changed")
+    client.set_alarm_destination(*target, confirm=True)
+    result = client.alarm_destination()
+    if (result.host_ipv4, result.port) != target:
+        raise PyEzvizError("Camera alarm destination could not be verified")

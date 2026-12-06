@@ -9,6 +9,7 @@ from pyezvizapi.devices.snapshot import DeviceState
 
 from homeassistant.components.event import EventDeviceClass, EventEntity
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -17,9 +18,11 @@ from .channels import (
     async_add_channel_entities,
     channel_available,
 )
+from .const import DOMAIN
 from .coordinator import EzvizDataUpdateCoordinator
-from .entity import EzvizInventoryEntity
+from .entity import EzvizEntityIdMixin, EzvizInventoryEntity
 from .inventory import async_add_inventory_entities
+from .local_motion import LocalMotion
 from .runtime import EzvizConfigEntry
 
 PARALLEL_UPDATES = 0
@@ -31,6 +34,8 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Discover device and lens event entities from the accepted SDK inventory."""
+    if motion := entry.runtime_data.local_motion:
+        async_add_entities([EzvizLocalMotionEvent(motion)])
     async_add_inventory_entities(
         entry.runtime_data.coordinator,
         entry,
@@ -145,4 +150,46 @@ class EzvizIntercomEvent(EzvizInventoryEntity, EventEntity):
                 "method": event.method,
             },
         )
+        self.async_write_ha_state()
+
+
+class EzvizLocalMotionEvent(EzvizEntityIdMixin, EventEntity):
+    """A local-only motion observation, independent of cloud availability."""
+
+    _attr_event_types = ["motion"]
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_translation_key = "local_motion"
+
+    def __init__(self, motion: LocalMotion) -> None:
+        """Associate the sensor with the existing camera device."""
+        self._motion = motion
+        serial = motion.config.serial
+        self._attr_unique_id = f"{serial}_local_motion"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Report whether the receiver is listening, not camera liveness."""
+        return self._motion.available
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, str]:
+        """Distinguish a bound receiver from verified motion delivery."""
+        return {"delivery": "verified" if self._motion.received else "waiting"}
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to the receiver for this entry."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, self._motion.signal, self._received)
+        )
+
+    @callback
+    def _received(self, received: bool) -> None:
+        if received:
+            self._trigger_event("motion")
         self.async_write_ha_state()

@@ -114,8 +114,8 @@
         "description": "Editing camera {serial} at {ip_address}. Local LAN control (HCNetSDK, TCP 8000) uses the explicitly selected existing credential and is always tested when enabled. RTSP playback authentication is separate. Failed LAN validation returns here with your selections and resolved fields retained; no other credential is tried. Test RTSP connection is optional. If requested and validated LAN status explicitly reports RTSP off, the next screen offers to enable it. No service is changed without confirmation.",
         "data": {
           "username": "[%key:common::config_flow::data::username%]",
-          "password": "Verification code (older cams) or leave \u201cfetch_my_key\u201d",
-          "enc_key": "Encryption key (newer cams) or leave \u201cfetch_my_key\u201d",
+          "password": "Verification code (older cams) or leave “fetch_my_key”",
+          "enc_key": "Encryption key (newer cams) or leave “fetch_my_key”",
           "rtsp_uses_verification_code": "RTSP playback credential",
           "ephemeral_test_rtsp": "Test RTSP connection",
           "local_control_auth": "Local LAN control (HCNetSDK)"
@@ -173,12 +173,16 @@
       },
       "local_motion": {
         "title": "Local motion",
-        "description": "Optional channel 1 receiver for mains-powered cameras with TCP 8000 alarm-destination support. Verify motion uploads on your model. Use only on a trusted local network; do not expose the port to the internet. The camera alarm destination must be configured separately.",
+        "description": "Select a mains-powered camera. Home Assistant determines both LAN addresses automatically. The camera needs configured Local LAN control credentials and must support alarm destination configuration over TCP 8000. Use only on a trusted LAN.",
         "data": {
-          "serial": "Camera",
-          "bind_host": "Home Assistant LAN IPv4 address",
-          "camera_host": "Camera LAN IPv4 address",
-          "port": "Listener TCP port"
+          "serial": "Camera"
+        }
+      },
+      "local_motion_confirm": {
+        "title": "Replace the camera alarm destination?",
+        "description": "This camera is currently configured to send alarms to {previous}. Replace it with {destination}? The prior value is saved for disable.",
+        "data": {
+          "replace_destination": "Replace the existing destination"
         }
       }
     },
@@ -201,11 +205,13 @@
       "invalid_channel": "Select a currently reported camera lens.",
       "invalid_rtsp_path": "Enter a path beginning with /, not a complete RTSP URL. To disable this stream, select Stills only.",
       "local_motion_camera_unavailable": "Choose a supported camera on this account.",
-      "local_motion_invalid": "Enter two distinct private IPv4 addresses and a TCP port from 1024 to 65535."
+      "local_motion_setup_failed": "Could not configure or restore local motion. Check the camera LAN address, local control credentials and TCP 8000 access. If disabling, check that the alarm destination has not been changed elsewhere.",
+      "local_motion_disable_first": "Disable local motion on the current camera before selecting another."
     },
     "abort": {
       "integration_unavailable": "Load the EZVIZ integration before editing camera settings. Cloud options remain available.",
-      "no_camera_channels": "No unambiguous multi-lens video channels are currently reported. Refresh the camera inventory before configuring lens streams."
+      "no_camera_channels": "No unambiguous multi-lens video channels are currently reported. Refresh the camera inventory before configuring lens streams.",
+      "local_motion_already_enabled": "Local motion is already enabled for this camera."
     },
     "create_entry": {
       "rtsp_enabled_and_tested": "RTSP service configuration was verified enabled, and the RTSP DESCRIBE credential test passed. Camera settings were saved. This does not verify media playback.",
@@ -399,9 +405,6 @@
       },
       "encrypted": {
         "name": "Encryption"
-      },
-      "local_motion": {
-        "name": "Local motion"
       }
     },
     "light": {
@@ -693,6 +696,9 @@
             }
           }
         }
+      },
+      "local_motion": {
+        "name": "Local motion"
       }
     },
     "camera": {

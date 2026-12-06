@@ -48,10 +48,12 @@ from .const import (
     OPTIONS_KEY_CAMERAS,
 )
 from .coordinator import EzvizDataUpdateCoordinator
+from .local import replace_alarm_destination
 from .local_motion import (
     CONF_LOCAL_MOTION,
     LocalMotion,
     LocalMotionConfig,
+    previous_destination,
     supports_local_motion,
 )
 from .mqtt import EzvizMqttHandler
@@ -237,7 +239,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: EzvizConfigEntry) -> boo
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         _ensure_setup_running(coordinator)
         if motion := runtime.local_motion:
-            await motion.async_start(lambda: async_dispatcher_send(hass, motion.signal))
+            await motion.async_start(
+                lambda received: async_dispatcher_send(hass, motion.signal, received)
+            )
+            if motion.available:
+                try:
+                    config = motion.config
+                    await coordinator.local_device(config.serial).async_execute(
+                        replace_alarm_destination,
+                        previous_destination(entry.options[CONF_LOCAL_MOTION]),
+                        (config.bind_host, config.port),
+                    )
+                except (KeyError, TypeError, ValueError, OSError, PyEzvizError) as err:
+                    await motion.async_stop()
+                    async_dispatcher_send(hass, motion.signal, False)
+                    _LOGGER.warning(
+                        "Cannot configure EZVIZ local motion (%s)", type(err).__name__
+                    )
+            if motion.available:
+                _watch_motion_address(hass, entry, runtime, motion)
             _ensure_setup_running(coordinator)
         mqtt_handler.async_start()
     except BaseException:
@@ -257,8 +277,53 @@ def _setup_local_motion(
     except ValueError:
         _LOGGER.warning("Ignoring invalid EZVIZ local motion options")
         return
-    if supports_local_motion(runtime.coordinator.data.get(config.serial, {})):
-        runtime.local_motion = LocalMotion(entry.entry_id, config)
+    data = runtime.coordinator.data.get(config.serial, {})
+    if not supports_local_motion(data):
+        return
+    try:
+        # Inventory, not an incoming upload, supplies the current sender address.
+        config = LocalMotionConfig.from_options(
+            config.as_options() | {"camera_host": data.get("local_ip")}
+        )
+        previous_destination(saved)
+    except KeyError, ValueError:
+        _LOGGER.warning(
+            "Cannot determine EZVIZ local motion camera address or rollback destination"
+        )
+        return
+    runtime.local_motion = LocalMotion(entry.entry_id, config)
+
+
+@callback
+def _watch_motion_address(
+    hass: HomeAssistant,
+    entry: EzvizConfigEntry,
+    runtime: RuntimeCleanup,
+    motion: LocalMotion,
+) -> None:
+    """Reload once when inventory supplies a different valid address for the same camera."""
+    reload_scheduled = False
+
+    @callback
+    def check_address() -> None:
+        nonlocal reload_scheduled
+        coordinator = runtime.coordinator
+        if reload_scheduled or coordinator.shutting_down:
+            return
+        data = coordinator.data.get(motion.config.serial, {})
+        if not supports_local_motion(data):
+            return
+        try:
+            observed = LocalMotionConfig.from_options(
+                motion.config.as_options() | {"camera_host": data.get("local_ip")}
+            )
+        except ValueError:
+            return
+        if observed.camera_host != motion.config.camera_host:
+            reload_scheduled = True
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    entry.async_on_unload(runtime.coordinator.async_add_listener(check_address))
 
 
 def _ensure_setup_running(coordinator: EzvizDataUpdateCoordinator) -> None:
