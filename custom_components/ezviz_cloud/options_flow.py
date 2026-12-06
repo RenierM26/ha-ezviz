@@ -137,55 +137,67 @@ class EzvizOptionsFlowHandler(OptionsFlowWithReload):
             if runtime is None or runtime.coordinator.shutting_down:
                 return self.async_abort(reason="integration_unavailable")
             owner = runtime
-            try:
-                if serial == "disabled":
-                    if selected:
-                        config = LocalMotionConfig.from_options(current)
-                        await self.coordinator.local_device(
-                            config.serial
-                        ).async_execute(
-                            replace_alarm_destination,
-                            (config.bind_host, config.port),
-                            previous_destination(current),
+            if serial != "disabled" and serial not in cameras:
+                errors["serial"] = "local_motion_camera_unavailable"
+            elif selected == serial:
+                return self.async_abort(reason="local_motion_already_enabled")
+            elif serial != "disabled" and selected:
+                errors["base"] = "local_motion_disable_first"
+            else:
+                options = None
+                needs_confirmation = False
+                try:
+                    if serial == "disabled":
+                        if selected:
+                            config = LocalMotionConfig.from_options(current)
+                            await self.coordinator.local_device(
+                                config.serial
+                            ).async_execute(
+                                replace_alarm_destination,
+                                (config.bind_host, config.port),
+                                previous_destination(current),
+                            )
+                    else:
+                        config = await async_discover_motion(
+                            self.hass,
+                            serial,
+                            self.coordinator.data[serial].get("local_ip"),
                         )
-                    return self._save_motion(None)
-                if serial not in cameras:
-                    errors["serial"] = "local_motion_camera_unavailable"
-                elif selected and selected != serial:
-                    errors["base"] = "local_motion_disable_first"
-                elif selected == serial:
-                    return self.async_abort(reason="local_motion_already_enabled")
+                        prior = await self.coordinator.local_device(
+                            serial
+                        ).async_execute(alarm_destination)
+                        options = config.as_options() | {
+                            "previous_host": prior[0],
+                            "previous_port": prior[1],
+                        }
+                        previous_destination(options)
+                        needs_confirmation = prior not in (
+                            (None, None),
+                            (config.bind_host, config.port),
+                        )
+                except (
+                    KeyError,
+                    TypeError,
+                    ValueError,
+                    OSError,
+                    PyEzvizError,
+                    HomeAssistantError,
+                ):
+                    errors["base"] = "local_motion_setup_failed"
                 else:
-                    config = await async_discover_motion(
-                        self.hass, serial, self.coordinator.data[serial].get("local_ip")
-                    )
-                    prior = await self.coordinator.local_device(serial).async_execute(
-                        alarm_destination
-                    )
-                    if (
-                        getattr(self.config_entry, "runtime_data", None) is not runtime
-                        or owner.coordinator.shutting_down
-                        or self.config_entry.options.get(CONF_LOCAL_MOTION) is not None
-                    ):
-                        return self.async_abort(reason="integration_unavailable")
-                    options = config.as_options() | {
-                        "previous_host": prior[0],
-                        "previous_port": prior[1],
-                    }
-                    previous_destination(options)
-                    if prior not in ((None, None), (config.bind_host, config.port)):
-                        self._motion_pending = owner, options
-                        return await self.async_step_local_motion_confirm()
+                    if options is not None:
+                        if (
+                            getattr(self.config_entry, "runtime_data", None)
+                            is not runtime
+                            or owner.coordinator.shutting_down
+                            or self.config_entry.options.get(CONF_LOCAL_MOTION)
+                            is not None
+                        ):
+                            return self.async_abort(reason="integration_unavailable")
+                        if needs_confirmation:
+                            self._motion_pending = owner, options
+                            return await self.async_step_local_motion_confirm()
                     return self._save_motion(options)
-            except (
-                KeyError,
-                TypeError,
-                ValueError,
-                OSError,
-                PyEzvizError,
-                HomeAssistantError,
-            ):
-                errors["base"] = "local_motion_setup_failed"
 
         return self.async_show_form(
             step_id=CONF_LOCAL_MOTION,
@@ -197,9 +209,11 @@ class EzvizOptionsFlowHandler(OptionsFlowWithReload):
                     ): selector.SelectSelector(
                         selector.SelectSelectorConfig(
                             options=[
-                                {"value": "disabled", "label": "Disabled"},
+                                selector.SelectOptionDict(
+                                    value="disabled", label="Disabled"
+                                ),
                                 *(
-                                    {"value": serial, "label": name}
+                                    selector.SelectOptionDict(value=serial, label=name)
                                     for serial, name in cameras.items()
                                 ),
                             ],
