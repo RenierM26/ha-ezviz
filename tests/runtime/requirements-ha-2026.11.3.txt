@@ -1,0 +1,4 @@
+-r requirements.txt
+homeassistant==2026.11.3
+# Match this HA release's stream integration manifest.
+av==19.0.0

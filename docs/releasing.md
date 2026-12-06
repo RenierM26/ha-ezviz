@@ -46,14 +46,15 @@ pins the baseline SDK.
 ```sh
 candidate_venv=$(mktemp -d)
 python3.14 -m venv "$candidate_venv"
-"$candidate_venv/bin/python" -m pip install -r tests/runtime/requirements.txt \
-  'homeassistant==2026.11.3' -r requirements/sdk-candidate.txt
+"$candidate_venv/bin/python" -m pip install -r tests/runtime/requirements-ha-2026.11.3.txt \
+  -r requirements/sdk-candidate.txt
 "$candidate_venv/bin/python" -m pip check
 "$candidate_venv/bin/python" tools/check.py native --sdk-candidate
 "$candidate_venv/bin/python" tools/check.py acceptance --sdk-candidate
 ```
 
-Repeat the native profile with `homeassistant==2026.12.0` in a fresh environment.
+Repeat the native profile with `tests/runtime/requirements-ha-2026.12.0.txt` in a
+fresh environment so PyAV also matches the selected HA release.
 Passing these jobs does not raise the SDK minimum or establish coexistence with
 built-in EZVIZ.
 

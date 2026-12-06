@@ -8,14 +8,14 @@ and the then-current published SDK `pyezvizapi==2.4.0`.
 ## Repeatable checks
 
 `tools/check_core_policy.py` accepts a Core checkout and an interpreter containing
-that checkout's runtime, development requirements, hassfest package, this repo's
-native test requirements and the published SDK pinned in `requirements/sdk.txt`.
+that checkout's runtime, development requirements, hassfest package, stream and
+FFmpeg dependencies, and the published SDK pinned in `requirements/sdk.txt`.
 For example, in a new isolated venv (not the running HA environment):
 
 ```sh
 python3 -m pip install -e /path/to/core -e /path/to/core/packages/hassfest \
-  -r /path/to/core/requirements_test.txt -r tests/runtime/requirements.txt \
-  -r requirements/sdk.txt
+  -r /path/to/core/requirements_test.txt -r requirements/sdk.txt \
+  PyTurboJPEG av numpy ha-ffmpeg
 python3 -m pip check
 python3 tools/check_core_policy.py --core /path/to/core --runtime-tests
 ```

@@ -33,7 +33,10 @@ requiring it to match the manifest minimum.
 
 Fast tooling pins are shared by local/editor setup and fast CI. This is **not** a full
 transitive dependency lock: HA/Core retain ownership of their dependency sets.
-When upgrading versions, update and qualify their declared profiles deliberately.
+Each released-HA profile in `tests/runtime/requirements-ha-<version>.txt` pairs
+HA with the exact PyAV version in its `stream` manifest. The native tests check
+that match. When upgrading HA, update and qualify the matching profile rather
+than bumping the media dependency independently.
 
 ## Editor and devcontainer
 
