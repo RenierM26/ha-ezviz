@@ -39,6 +39,7 @@ def integration(monkeypatch):
         "push_test.services",
     ):
         monkeypatch.setitem(sys.modules, name, MagicMock())
+    sys.modules["push_test.local_motion"].motion_selections.return_value = {}
     constants = sys.modules["push_test.const"]
     for name in (
         "DOMAIN",

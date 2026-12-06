@@ -34,8 +34,10 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Discover device and lens event entities from the accepted SDK inventory."""
-    if motion := entry.runtime_data.local_motion:
-        async_add_entities([EzvizLocalMotionEvent(motion)])
+    if motions := entry.runtime_data.local_motion:
+        async_add_entities(
+            [EzvizLocalMotionEvent(motion) for motion in motions.values()]
+        )
     async_add_inventory_entities(
         entry.runtime_data.coordinator,
         entry,

@@ -10,13 +10,15 @@ cameras and doorbells are not offered.
 1. If you haven't already, configure and validate the camera's **Local LAN
    control** credential in **Camera Settings**. Local motion reuses that
    credential; it never guesses or tries a different one.
-2. Open **Configure → Local motion** and select a camera. Home Assistant
+2. Open **Configure → Local motion** and select a camera, then turn on **Enable Local motion**. Home Assistant
    gets the camera's IPv4 address from inventory and uses its network route
    to pick the listening address. There are no manual IP or port fields.
 3. If the camera already has a different alarm destination, confirm before
    replacing it. The integration reserves TCP **7200** on Home Assistant
-   before writing and verifying the camera setting. One camera may be
-   selected per account entry; the receiver endpoint must be free.
+   before writing and verifying the camera setting. Cameras on the same route
+   share that receiver; enable each camera separately. An already matching
+   destination is reused without a write. Changing a destination requires an
+   SDK with guarded writes; the published SDK 2.9.0 can only reuse a match.
 4. Trigger motion and check the event entity. Its `delivery` attribute changes
    from `waiting` to `verified` on the first accepted upload. Each accepted
    upload emits a `motion` event. Camera retries may emit repeats because
@@ -28,12 +30,16 @@ this entity alone for safety or security. Cloud login and initial inventory
 remain required. A container must expose its selected LAN address to the camera;
 a stable HA LAN address is recommended.
 
-Choose **Disabled** to restore the saved prior destination and stop listening.
+Select the camera and turn off **Enable Local motion** to stop its events and
+restore its prior destination if the integration may have written it. A
+selection that never attempted a write can be cleared even while offline.
+Other enabled cameras keep their own settings. Disable Local motion on the
+camera before disabling its LAN control credential.
 If the camera is unreachable or someone changed its destination elsewhere,
 the integration will not overwrite it or discard the saved rollback record.
 Correct the camera state first, then retry. Disable local motion before
 deleting the account entry or changing the HA receiver's address. When inventory
-reports a new valid camera address, the entry reloads to use it without changing
+first learns a usable address or reports a changed valid camera address, the entry reloads to use it without changing
 the event entity ID.
 
 The automatic setup and rollback flow still needs a physical-camera test.

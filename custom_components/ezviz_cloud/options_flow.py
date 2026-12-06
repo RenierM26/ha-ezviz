@@ -1,6 +1,5 @@
 """Options UI for live account settings and per-camera credentials."""
 
-from collections.abc import Mapping
 import logging
 from typing import TYPE_CHECKING, Any, override
 
@@ -55,11 +54,13 @@ from .local import (
     alarm_destination,
     local_controls_eligible,
     replace_alarm_destination,
+    supports_guarded_alarm_destination,
 )
 from .local_motion import (
     CONF_LOCAL_MOTION,
     LocalMotionConfig,
     async_discover_motion,
+    motion_selections,
     previous_destination,
     supports_local_motion,
 )
@@ -123,108 +124,119 @@ class EzvizOptionsFlowHandler(OptionsFlowWithReload):
     async def async_step_local_motion(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Select a camera; resolve addresses and verify control credentials automatically."""
-        cameras = self._local_motion_cameras()
-        saved = self.config_entry.options.get(CONF_LOCAL_MOTION, {})
-        current = saved if isinstance(saved, Mapping) else {}
-        selected = current.get("serial")
+        """Enable or disable motion independently for a selected camera."""
+        saved = motion_selections(self.config_entry.options.get(CONF_LOCAL_MOTION))
+        cameras = {serial: serial for serial in saved} | self._local_motion_cameras()
         errors: dict[str, str] = {}
         if user_input is not None:
-            serial = user_input["serial"]
+            serial, enable = user_input["serial"], user_input["enable"]
             runtime: RuntimeCleanup | None = getattr(
                 self.config_entry, "runtime_data", None
             )
             if runtime is None or runtime.coordinator.shutting_down:
                 return self.async_abort(reason="integration_unavailable")
-            owner = runtime
-            if serial != "disabled" and serial not in cameras:
+            if serial not in cameras:
                 errors["serial"] = "local_motion_camera_unavailable"
-            elif selected == serial:
+            elif enable and serial in saved:
                 return self.async_abort(reason="local_motion_already_enabled")
-            elif serial != "disabled" and selected:
-                errors["base"] = "local_motion_disable_first"
+            elif not enable and serial not in saved:
+                return self.async_abort(reason="local_motion_not_enabled")
             else:
-                options = None
-                needs_confirmation = False
-                try:
-                    if serial == "disabled":
-                        if selected:
-                            config = LocalMotionConfig.from_options(current)
-                            await self.coordinator.local_device(
-                                config.serial
-                            ).async_execute(
-                                replace_alarm_destination,
-                                (config.bind_host, config.port),
-                                previous_destination(current),
-                            )
-                    else:
-                        config = await async_discover_motion(
-                            self.hass,
-                            serial,
-                            self.coordinator.data[serial].get("local_ip"),
-                        )
-                        prior = await self.coordinator.local_device(
-                            serial
-                        ).async_execute(alarm_destination)
-                        options = config.as_options() | {
-                            "previous_host": prior[0],
-                            "previous_port": prior[1],
-                        }
-                        previous_destination(options)
-                        needs_confirmation = prior not in (
-                            (None, None),
-                            (config.bind_host, config.port),
-                        )
-                except (
-                    KeyError,
-                    TypeError,
-                    ValueError,
-                    OSError,
-                    PyEzvizError,
-                    HomeAssistantError,
-                ):
-                    errors["base"] = "local_motion_setup_failed"
-                else:
-                    if options is not None:
-                        if (
-                            getattr(self.config_entry, "runtime_data", None)
-                            is not runtime
-                            or owner.coordinator.shutting_down
-                            or self.config_entry.options.get(CONF_LOCAL_MOTION)
-                            is not None
-                        ):
-                            return self.async_abort(reason="integration_unavailable")
-                        if needs_confirmation:
-                            self._motion_pending = owner, options
-                            return await self.async_step_local_motion_confirm()
-                    return self._save_motion(options)
+                if (
+                    result := await self._async_change_motion(runtime, serial, enable)
+                ) is not None:
+                    return result
+                errors["base"] = "local_motion_setup_failed"
 
         return self.async_show_form(
             step_id=CONF_LOCAL_MOTION,
             data_schema=probatio.Schema(
                 {
-                    probatio.Required(
-                        "serial",
-                        default=selected if selected in cameras else "disabled",
-                    ): selector.SelectSelector(
+                    probatio.Required("serial"): selector.SelectSelector(
                         selector.SelectSelectorConfig(
                             options=[
-                                selector.SelectOptionDict(
-                                    value="disabled", label="Disabled"
-                                ),
-                                *(
-                                    selector.SelectOptionDict(value=serial, label=name)
-                                    for serial, name in cameras.items()
-                                ),
+                                selector.SelectOptionDict(value=serial, label=name)
+                                for serial, name in cameras.items()
                             ],
                             mode=selector.SelectSelectorMode.DROPDOWN,
-                            translation_key="local_motion_camera",
                         )
-                    )
+                    ),
+                    probatio.Required("enable", default=True): bool,
                 }
             ),
             errors=errors,
         )
+
+    async def _async_change_motion(
+        self, runtime: RuntimeCleanup, serial: str, enable: bool
+    ) -> ConfigFlowResult | None:
+        """Serialize destination ownership changes for this loaded entry."""
+        async with runtime.motion_lock:
+            if (
+                getattr(self.config_entry, "runtime_data", None) is not runtime
+                or runtime.coordinator.shutting_down
+            ):
+                return self.async_abort(reason="integration_unavailable")
+            saved = motion_selections(self.config_entry.options.get(CONF_LOCAL_MOTION))
+            if runtime.motion_journal_failed or enable == (serial in saved):
+                return self.async_abort(reason="integration_unavailable")
+            options = None
+            needs_confirmation = False
+            error = None
+            try:
+                if enable:
+                    config = await async_discover_motion(
+                        self.hass, serial, self.coordinator.data[serial].get("local_ip")
+                    )
+                    prior = await self.coordinator.local_device(serial).async_execute(
+                        alarm_destination
+                    )
+                    target = (config.bind_host, config.port)
+                    options = config.as_options() | {
+                        "previous_host": prior[0],
+                        "previous_port": prior[1],
+                        "write_tracking": True,
+                    }
+                    previous_destination(options)
+                    if prior != target and not supports_guarded_alarm_destination():
+                        error = "local_motion_sdk_upgrade"
+                    needs_confirmation = prior not in ((None, None), target)
+                elif serial in runtime.motion_writes or not saved[serial].get(
+                    "write_tracking"
+                ):
+                    config = LocalMotionConfig.from_options(saved[serial])
+                    prior = previous_destination(saved[serial])
+                    target = (config.bind_host, config.port)
+                    if prior != target:
+                        await self.coordinator.local_device(serial).async_execute(
+                            replace_alarm_destination, target, prior
+                        )
+                    await runtime.async_record_motion_write(serial, needed=False)
+            except (
+                KeyError,
+                TypeError,
+                ValueError,
+                OSError,
+                PyEzvizError,
+                HomeAssistantError,
+            ):
+                return None
+
+            if (
+                getattr(self.config_entry, "runtime_data", None) is not runtime
+                or runtime.coordinator.shutting_down
+            ):
+                return self.async_abort(reason="integration_unavailable")
+            if enable and serial in motion_selections(
+                self.config_entry.options.get(CONF_LOCAL_MOTION)
+            ):
+                return self.async_abort(reason="integration_unavailable")
+            if error:
+                return self.async_abort(reason=error)
+            if needs_confirmation and options is not None:
+                self._motion_pending = runtime, options
+                return await self.async_step_local_motion_confirm()
+            return self._save_motion(serial, options)
 
     async def async_step_local_motion_confirm(
         self, user_input: dict[str, Any] | None = None
@@ -233,17 +245,21 @@ class EzvizOptionsFlowHandler(OptionsFlowWithReload):
         if self._motion_pending is None:
             return self.async_abort(reason="integration_unavailable")
         runtime, options = self._motion_pending
+        serial = options["serial"]
         if (
             getattr(self.config_entry, "runtime_data", None) is not runtime
             or runtime.coordinator.shutting_down
-            or options["serial"] not in self._local_motion_cameras()
-            or self.config_entry.options.get(CONF_LOCAL_MOTION) is not None
+            or serial not in self._local_motion_cameras()
+            or serial
+            in motion_selections(self.config_entry.options.get(CONF_LOCAL_MOTION))
+            or camera_options(self.config_entry, serial).get(CONF_LOCAL_CONTROL_AUTH)
+            == LocalControlAuth.DISABLED
         ):
             return self.async_abort(reason="integration_unavailable")
         if user_input is not None:
             self._motion_pending = None
             if user_input.get("replace_destination") is True:
-                return self._save_motion(options)
+                return self._save_motion(serial, options)
             return await self.async_step_local_motion()
         return self.async_show_form(
             step_id="local_motion_confirm",
@@ -257,13 +273,18 @@ class EzvizOptionsFlowHandler(OptionsFlowWithReload):
         )
 
     @callback
-    def _save_motion(self, motion: dict[str, Any] | None) -> ConfigFlowResult:
-        """Preserve unrelated options and let the normal entry reload own setup."""
+    def _save_motion(
+        self, serial: str, motion: dict[str, Any] | None
+    ) -> ConfigFlowResult:
+        """Save this camera only, preserving the latest unrelated options."""
         options = dict(self.config_entry.options)
+        selections = motion_selections(options.pop(CONF_LOCAL_MOTION, None))
         if motion is None:
-            options.pop(CONF_LOCAL_MOTION, None)
+            selections.pop(serial, None)
         else:
-            options[CONF_LOCAL_MOTION] = motion
+            selections[serial] = motion
+        if selections:
+            options[CONF_LOCAL_MOTION] = selections
         return self.async_create_entry(title="", data=options)
 
     async def async_step_camera_menu(
@@ -680,6 +701,10 @@ class EzvizOptionsFlowHandler(OptionsFlowWithReload):
                 CONF_LOCAL_CONTROL_AUTH, LocalControlAuth.DISABLED
             ),
         )
+        if auth == LocalControlAuth.DISABLED and self._cam_serial in motion_selections(
+            self.config_entry.options.get(CONF_LOCAL_MOTION)
+        ):
+            raise AbortFlow("disable_local_motion_before_lan_control")
         if (
             auth != LocalControlAuth.DISABLED
             or CONF_LOCAL_CONTROL_AUTH in self._camera_baseline

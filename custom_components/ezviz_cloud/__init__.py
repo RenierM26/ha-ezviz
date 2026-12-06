@@ -1,7 +1,6 @@
 """EZVIZ integration init."""
 
 import asyncio
-from collections.abc import Mapping
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -28,9 +27,11 @@ from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
     ConfigEntryNotReady,
+    HomeAssistantError,
 )
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
@@ -48,13 +49,20 @@ from .const import (
     OPTIONS_KEY_CAMERAS,
 )
 from .coordinator import EzvizDataUpdateCoordinator
-from .local import replace_alarm_destination
+from .local import (
+    alarm_destination,
+    replace_alarm_destination,
+    supports_guarded_alarm_destination,
+)
 from .local_motion import (
     CONF_LOCAL_MOTION,
     LocalMotion,
     LocalMotionConfig,
+    MotionReceiver,
+    async_discover_motion,
+    inventory_host,
+    motion_selections,
     previous_destination,
-    supports_local_motion,
 )
 from .mqtt import EzvizMqttHandler
 from .repairs import clear_migration_issue, create_migration_issue
@@ -222,9 +230,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EzvizConfigEntry) -> boo
     try:
         await coordinator.async_config_entry_first_refresh()
 
-        saved_motion = entry.options.get(CONF_LOCAL_MOTION)
-        if isinstance(saved_motion, Mapping):
-            _setup_local_motion(entry, runtime, saved_motion)
+        saved_motion = motion_selections(entry.options.get(CONF_LOCAL_MOTION))
+        if saved_motion:
+            await _async_prepare_motion(hass, entry, runtime, saved_motion)
 
         mqtt_handler = EzvizMqttHandler(hass, client, entry.entry_id)
         runtime.push = mqtt_handler
@@ -238,26 +246,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: EzvizConfigEntry) -> boo
 
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         _ensure_setup_running(coordinator)
-        if motion := runtime.local_motion:
-            await motion.async_start(
-                lambda received: async_dispatcher_send(hass, motion.signal, received)
-            )
-            if motion.available:
-                try:
-                    config = motion.config
-                    await coordinator.local_device(config.serial).async_execute(
-                        replace_alarm_destination,
-                        previous_destination(entry.options[CONF_LOCAL_MOTION]),
-                        (config.bind_host, config.port),
-                    )
-                except (KeyError, TypeError, ValueError, OSError, PyEzvizError) as err:
-                    await motion.async_stop()
-                    async_dispatcher_send(hass, motion.signal, False)
-                    _LOGGER.warning(
-                        "Cannot configure EZVIZ local motion (%s)", type(err).__name__
-                    )
-            if motion.available:
-                _watch_motion_address(hass, entry, runtime, motion)
+        if saved_motion:
+            await _async_start_motion(hass, runtime, saved_motion)
             _ensure_setup_running(coordinator)
         mqtt_handler.async_start()
     except BaseException:
@@ -267,41 +257,127 @@ async def async_setup_entry(hass: HomeAssistant, entry: EzvizConfigEntry) -> boo
     return True
 
 
-@callback
-def _setup_local_motion(
-    entry: EzvizConfigEntry, runtime: RuntimeCleanup, saved: Mapping[str, Any]
-) -> None:
-    """Enable only an explicitly configured, eligible camera."""
-    try:
-        config = LocalMotionConfig.from_options(saved)
-    except ValueError:
-        _LOGGER.warning("Ignoring invalid EZVIZ local motion options")
-        return
-    data = runtime.coordinator.data.get(config.serial, {})
-    if not supports_local_motion(data):
-        return
-    try:
-        # Inventory, not an incoming upload, supplies the current sender address.
-        config = LocalMotionConfig.from_options(
-            config.as_options() | {"camera_host": data.get("local_ip")}
-        )
-        previous_destination(saved)
-    except KeyError, ValueError:
-        _LOGGER.warning(
-            "Cannot determine EZVIZ local motion camera address or rollback destination"
-        )
-        return
-    runtime.local_motion = LocalMotion(entry.entry_id, config)
-
-
-@callback
-def _watch_motion_address(
+async def _async_prepare_motion(
     hass: HomeAssistant,
     entry: EzvizConfigEntry,
     runtime: RuntimeCleanup,
-    motion: LocalMotion,
+    selections: dict[str, dict[str, Any]],
 ) -> None:
-    """Reload once when inventory supplies a different valid address for the same camera."""
+    """Prepare per-camera entities and watch inventory even when setup is inactive."""
+    runtime.motion_store = Store[list[str]](
+        hass,
+        1,
+        f"{DOMAIN}.motion_writes.{entry.entry_id}",
+        private=True,
+        atomic_writes=True,
+    )
+    try:
+        runtime.motion_writes = set(await runtime.motion_store.async_load() or [])
+    except (OSError, HomeAssistantError) as err:
+        runtime.motion_journal_failed = True
+        _LOGGER.warning(
+            "Cannot read EZVIZ local motion ownership (%s)", type(err).__name__
+        )
+        return
+    data = runtime.coordinator.data
+    hosts = {serial: inventory_host(data.get(serial, {})) for serial in selections}
+    _watch_motion_addresses(hass, entry, runtime, hosts)
+    for serial, saved in selections.items():
+        try:
+            config = LocalMotionConfig.from_options(saved)
+            previous_destination(saved)
+            route = await async_discover_motion(hass, serial, hosts[serial])
+        except (KeyError, TypeError, ValueError, OSError, HomeAssistantError) as err:
+            _LOGGER.debug(
+                "EZVIZ local motion setup unavailable (%s)", type(err).__name__
+            )
+        else:
+            if (route.bind_host, route.port) == (config.bind_host, config.port):
+                runtime.local_motion[serial] = LocalMotion(entry.entry_id, route)
+            else:
+                _LOGGER.warning(
+                    "EZVIZ local motion route no longer matches approved receiver"
+                )
+
+
+async def _async_start_motion(
+    hass: HomeAssistant, runtime: RuntimeCleanup, selections: dict[str, dict[str, Any]]
+) -> None:
+    """Bind once per route, then apply each camera's independently approved change."""
+    groups: dict[tuple[str, int], list[LocalMotion]] = {}
+    for motion in runtime.local_motion.values():
+        endpoint = (motion.config.bind_host, motion.config.port)
+        groups.setdefault(endpoint, []).append(motion)
+
+    @callback
+    def notify(motion: LocalMotion, received: bool) -> None:
+        async_dispatcher_send(hass, motion.signal, received)
+
+    async with runtime.motion_lock:
+        for endpoint, motions in groups.items():
+            try:
+                receiver = MotionReceiver(endpoint, motions, notify)
+                runtime.motion_receivers.append(receiver)
+                await receiver.listener.start()
+            except (OSError, ValueError) as err:
+                _LOGGER.warning(
+                    "Cannot start EZVIZ local motion receiver (%s)", type(err).__name__
+                )
+                continue
+            for motion in motions:
+                serial = motion.config.serial
+                prior = previous_destination(selections[serial])
+                _ensure_setup_running(runtime.coordinator)
+                try:
+                    await _async_apply_motion_destination(
+                        runtime, serial, prior, endpoint
+                    )
+                except (
+                    TypeError,
+                    ValueError,
+                    OSError,
+                    PyEzvizError,
+                    HomeAssistantError,
+                ) as err:
+                    _LOGGER.warning(
+                        "Cannot configure EZVIZ local motion (%s)", type(err).__name__
+                    )
+                else:
+                    motion.available = True
+                    notify(motion, False)
+
+
+async def _async_apply_motion_destination(
+    runtime: RuntimeCleanup,
+    serial: str,
+    prior: tuple[str | None, int | None],
+    endpoint: tuple[str, int],
+) -> None:
+    device = runtime.coordinator.local_device(serial)
+    observed = await device.async_execute(alarm_destination)
+    if observed == endpoint:
+        return  # Preserve an already matching manually configured destination.
+    if observed != prior:
+        raise PyEzvizError("Camera alarm destination changed")
+    if not supports_guarded_alarm_destination():
+        raise PyEzvizError("Guarded alarm destination writes require a newer SDK")
+    await runtime.async_record_motion_write(serial, needed=True)
+    await device.async_execute(
+        replace_alarm_destination,
+        prior,
+        endpoint,
+        precondition=lambda: _ensure_setup_running(runtime.coordinator),
+    )
+
+
+@callback
+def _watch_motion_addresses(
+    hass: HomeAssistant,
+    entry: EzvizConfigEntry,
+    runtime: RuntimeCleanup,
+    hosts: dict[str, str | None],
+) -> None:
+    """Reload when inventory first learns or changes a configured camera address."""
     reload_scheduled = False
 
     @callback
@@ -310,16 +386,11 @@ def _watch_motion_address(
         coordinator = runtime.coordinator
         if reload_scheduled or coordinator.shutting_down:
             return
-        data = coordinator.data.get(motion.config.serial, {})
-        if not supports_local_motion(data):
-            return
-        try:
-            observed = LocalMotionConfig.from_options(
-                motion.config.as_options() | {"camera_host": data.get("local_ip")}
-            )
-        except ValueError:
-            return
-        if observed.camera_host != motion.config.camera_host:
+        if any(
+            (observed := inventory_host(coordinator.data.get(serial, {}))) is not None
+            and observed != host
+            for serial, host in hosts.items()
+        ):
             reload_scheduled = True
             hass.config_entries.async_schedule_reload(entry.entry_id)
 
@@ -382,6 +453,13 @@ async def async_remove_entry(hass: HomeAssistant, entry: EzvizConfigEntry) -> No
                 if runtime is not None:
                     await runtime.async_wait_stopped()
                 await persistence.async_remove()
+                await Store[list[str]](
+                    hass,
+                    1,
+                    f"{DOMAIN}.motion_writes.{entry.entry_id}",
+                    private=True,
+                    atomic_writes=True,
+                ).async_remove()
             except Exception as err:  # noqa: BLE001 - Retain removed-entry cleanup ownership for retry.
                 if not failed:
                     _LOGGER.warning(

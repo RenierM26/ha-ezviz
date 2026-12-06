@@ -173,9 +173,10 @@
       },
       "local_motion": {
         "title": "Local motion",
-        "description": "Select a mains-powered camera. Home Assistant determines both LAN addresses automatically. The camera needs configured Local LAN control credentials and must support alarm destination configuration over TCP 8000. Use only on a trusted LAN.",
+        "description": "Select a mains-powered camera and choose whether to enable or disable Local motion for it. Each camera is configured independently. Home Assistant determines both LAN addresses automatically. The camera needs configured Local LAN control credentials and must support alarm destination configuration over TCP 8000. Use only on a trusted LAN.",
         "data": {
-          "serial": "Camera"
+          "serial": "Camera",
+          "enable": "Enable Local motion (turn off to disable)"
         }
       },
       "local_motion_confirm": {
@@ -205,13 +206,15 @@
       "invalid_channel": "Select a currently reported camera lens.",
       "invalid_rtsp_path": "Enter a path beginning with /, not a complete RTSP URL. To disable this stream, select Stills only.",
       "local_motion_camera_unavailable": "Choose a supported camera on this account.",
-      "local_motion_setup_failed": "Could not configure or restore local motion. Check the camera LAN address, local control credentials and TCP 8000 access. If disabling, check that the alarm destination has not been changed elsewhere.",
-      "local_motion_disable_first": "Disable local motion on the current camera before selecting another."
+      "local_motion_setup_failed": "Could not configure or restore local motion. Check the camera LAN address, local control credentials and TCP 8000 access. If disabling, check that the alarm destination has not been changed elsewhere."
     },
     "abort": {
       "integration_unavailable": "Load the EZVIZ integration before editing camera settings. Cloud options remain available.",
       "no_camera_channels": "No unambiguous multi-lens video channels are currently reported. Refresh the camera inventory before configuring lens streams.",
-      "local_motion_already_enabled": "Local motion is already enabled for this camera."
+      "local_motion_already_enabled": "Local motion is already enabled for this camera.",
+      "local_motion_not_enabled": "Local motion is not enabled for this camera.",
+      "local_motion_sdk_upgrade": "This SDK version can use an existing matching destination but cannot safely change it. A newer pyezvizapi is required to change the camera destination.",
+      "disable_local_motion_before_lan_control": "Disable Local motion for this camera before disabling its LAN control credential."
     },
     "create_entry": {
       "rtsp_enabled_and_tested": "RTSP service configuration was verified enabled, and the RTSP DESCRIBE credential test passed. Camera settings were saved. This does not verify media playback.",
@@ -777,11 +780,6 @@
         "auto": "Automatic",
         "1": "Lens 1",
         "2": "Lens 2"
-      }
-    },
-    "local_motion_camera": {
-      "options": {
-        "disabled": "Disabled"
       }
     }
   },

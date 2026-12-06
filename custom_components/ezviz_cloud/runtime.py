@@ -5,8 +5,11 @@ import logging
 from typing import TYPE_CHECKING, Any, Protocol
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import CoreState
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.storage import Store
 
-from .local_motion import LocalMotion
+from .local_motion import LocalMotion, MotionReceiver
 from .workers import create_critical_task, create_executor_task
 
 if TYPE_CHECKING:
@@ -44,7 +47,12 @@ class RuntimeCleanup:
         self.hass = hass
         self.coordinator = coordinator
         self.push = push
-        self.local_motion: LocalMotion | None = None
+        self.local_motion: dict[str, LocalMotion] = {}
+        self.motion_receivers: list[MotionReceiver] = []
+        self.motion_lock = asyncio.Lock()
+        self.motion_writes: set[str] = set()
+        self.motion_journal_failed = False
+        self.motion_store: Store[list[str]] | None = None
         self.persistence = persistence
         self.task: asyncio.Task | None = None
         self._workers: set[asyncio.Future] = set()
@@ -53,6 +61,25 @@ class RuntimeCleanup:
         self.cleanup_error_type: str | None = None
         self._push_stopped = False
         self._http_closed = False
+
+    async def async_record_motion_write(self, serial: str, *, needed: bool) -> None:
+        """Persist possible ownership before sending changes to the camera."""
+        pending = (
+            self.motion_writes | {serial} if needed else self.motion_writes - {serial}
+        )
+        if pending != self.motion_writes:
+            if self.motion_store is None or self.hass.state is CoreState.stopping:
+                raise HomeAssistantError(
+                    "EZVIZ motion ownership storage is unavailable"
+                )
+            values = sorted(pending)
+            await self.motion_store.async_save(values)
+            # Store logs some write errors rather than raising them.
+            if await self.motion_store.async_load() != values:
+                raise HomeAssistantError(
+                    "EZVIZ motion ownership could not be persisted"
+                )
+            self.motion_writes = pending
 
     async def async_run(self, func: Any, *args: Any) -> Any:
         """A cancelled setup waiter must not orphan a login/token-save worker."""
@@ -109,9 +136,10 @@ class RuntimeCleanup:
     async def _finish(self) -> None:
         errors: list[Exception] = []
         try:
-            if self.local_motion is not None:
-                await self.local_motion.async_stop()
-                self.local_motion = None
+            while self.motion_receivers:
+                await self.motion_receivers[-1].async_stop()
+                self.motion_receivers.pop()
+            self.local_motion.clear()
             if self._workers:
                 await asyncio.gather(*self._workers, return_exceptions=True)
             if not self._push_stopped:

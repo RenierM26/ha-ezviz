@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
+from inspect import signature
 from ipaddress import IPv4Address
 from typing import TYPE_CHECKING, Any
 
@@ -153,6 +154,14 @@ def alarm_destination(
     return destination.host_ipv4, destination.port
 
 
+def supports_guarded_alarm_destination() -> bool:
+    """Older SDKs can reuse an existing destination but must not write one."""
+    return (
+        "expected_destination"
+        in signature(HcNetSdkPurePythonClient.set_alarm_destination).parameters
+    )
+
+
 def replace_alarm_destination(
     config: LocalDeviceConfig,
     serial: str,
@@ -167,7 +176,8 @@ def replace_alarm_destination(
         return
     if current != expected:
         raise PyEzvizError("Camera alarm destination changed")
-    client.set_alarm_destination(*target, confirm=True)
+    kwargs: dict[str, Any] = {"expected_destination": expected}
+    client.set_alarm_destination(*target, confirm=True, **kwargs)
     result = client.alarm_destination()
     if (result.host_ipv4, result.port) != target:
         raise PyEzvizError("Camera alarm destination could not be verified")

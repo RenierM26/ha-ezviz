@@ -3,7 +3,6 @@
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from ipaddress import IPv4Address
-import logging
 import re
 from typing import Any
 
@@ -11,11 +10,11 @@ from pyezvizapi.constants import DeviceCatagories
 from pyezvizapi.push.lan import LanAlarmEvent, LanAlarmListener
 
 from homeassistant.components import network
+from homeassistant.components.network import util as network_util
 from homeassistant.core import HomeAssistant, callback
 
 from .const import DOMAIN
 
-_LOGGER = logging.getLogger(__name__)
 CONF_LOCAL_MOTION = "local_motion"
 DEFAULT_PORT = 7200
 
@@ -29,6 +28,7 @@ def _private_ipv4(value: str) -> str:
     address = IPv4Address(value.strip())
     if (
         not address.is_private
+        or address.is_link_local
         or address.is_loopback
         or address.is_unspecified
         or address.is_multicast
@@ -79,7 +79,11 @@ async def async_discover_motion(
     if not isinstance(camera_host, str):
         raise TypeError("Camera has no LAN address")
     host = _private_ipv4(camera_host)
-    bind_host = await network.async_get_source_ip(hass, target_ip=host)
+    bind_host = network_util.async_get_source_ip(host)
+    if bind_host is None or IPv4Address(bind_host) not in (
+        await network.async_get_enabled_source_ips(hass)
+    ):
+        raise ValueError("No enabled IPv4 route to the camera")
     return LocalMotionConfig.from_options(
         {
             "serial": serial,
@@ -100,58 +104,78 @@ def previous_destination(options: Mapping[str, Any]) -> tuple[str | None, int | 
     return str(IPv4Address(host)), port
 
 
+def motion_selections(value: Any) -> dict[str, dict[str, Any]]:
+    """Read per-camera options, including the earlier draft's single selection."""
+    if not isinstance(value, Mapping):
+        return {}
+    if isinstance(serial := value.get("serial"), str):
+        return {serial: dict(value)}
+    return {
+        serial: dict(settings)
+        for serial, settings in value.items()
+        if isinstance(serial, str)
+        and isinstance(settings, Mapping)
+        and settings.get("serial") == serial
+    }
+
+
+def inventory_host(data: Mapping[str, Any]) -> str | None:
+    """Use only a supported camera's usable address from trusted inventory."""
+    if supports_local_motion(data) and isinstance(host := data.get("local_ip"), str):
+        try:
+            return _private_ipv4(host)
+        except ValueError:
+            pass
+    return None
+
+
 class LocalMotion:
-    """Own the listener for a single loaded config entry."""
+    """Track delivery and availability for one camera, not one socket."""
 
     def __init__(self, entry_id: str, config: LocalMotionConfig) -> None:
-        """Initialize the entry-scoped receiver and its inactive state."""
+        """Initialize state for a stable camera identity."""
         self.config = config
-        self.signal = f"{DOMAIN}_local_motion_{entry_id}"
+        self.signal = f"{DOMAIN}_local_motion_{entry_id}_{config.serial}"
         self.available = False
         self.received = False
-        self._stopped = False
-        self._listener: LanAlarmListener | None = None
 
-    async def async_start(self, notify: Callable[[bool], None]) -> None:
-        """Start without making a failed LAN bind a cloud setup failure."""
+
+class MotionReceiver:
+    """Share one SDK receiver across cameras using the same HA endpoint."""
+
+    def __init__(
+        self,
+        endpoint: tuple[str, int],
+        motions: list[LocalMotion],
+        notify: Callable[[LocalMotion, bool], None],
+    ) -> None:
+        """Route accepted uploads only to the corresponding available camera."""
+        self.motions = {motion.config.serial: motion for motion in motions}
 
         @callback
         def on_alarm(event: LanAlarmEvent) -> None:
+            motion = self.motions.get(event.device_serial)
             if (
-                not self.available
-                or event.device_serial != self.config.serial
+                not motion
+                or not motion.available
                 or event.channel != 1
                 or event.kind != "motion"
             ):
                 return
-            self.received = True
-            notify(True)
+            motion.received = True
+            notify(motion, True)
 
-        if self._stopped:
-            return
-        try:
-            self._listener = LanAlarmListener(
-                bind_host=self.config.bind_host,
-                port=self.config.port,
-                cameras={self.config.camera_host: self.config.serial},
-                on_event=on_alarm,
-            )
-            await self._listener.start()
-        except (OSError, ValueError) as err:
-            _LOGGER.warning(
-                "Cannot start EZVIZ local motion listener (%s); check the LAN "
-                "addresses and port, then reload the integration",
-                type(err).__name__,
-            )
-        else:
-            if not self._stopped:
-                self.available = True
-                notify(False)
+        cameras = {
+            motion.config.camera_host: motion.config.serial for motion in motions
+        }
+        if len(cameras) != len(motions):
+            raise ValueError("Conflicting camera sender addresses")
+        self.listener = LanAlarmListener(
+            bind_host=endpoint[0], port=endpoint[1], cameras=cameras, on_event=on_alarm
+        )
 
     async def async_stop(self) -> None:
-        """Ignore late uploads and release the socket."""
-        self._stopped = True
-        self.available = False
-        if self._listener is not None:
-            await self._listener.close()
-            self._listener = None
+        """Ignore late alarms and close the shared socket."""
+        for motion in self.motions.values():
+            motion.available = False
+        await self.listener.close()
