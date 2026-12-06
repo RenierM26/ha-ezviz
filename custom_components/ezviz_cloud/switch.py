@@ -80,6 +80,7 @@ class EzvizSwitchEntityDescription(SwitchEntityDescription):
     """EZVIZ switch with capability & device-category gating."""
 
     value_fn: Callable[[dict[str, Any]], Any] | None = None
+    observed_value_fn: Callable[[dict[str, Any]], bool | None] | None = None
     method: Callable[[EzvizClient, str, int], Any] | None = None
     intelligent_app: str | None = None
     snapshot_osd: bool = False
@@ -306,6 +307,15 @@ def _not_reported_shared(data: dict[str, Any]) -> bool:
         for row in resources
     )
     return not shared
+
+
+def _notification_observation(
+    data: dict[str, Any], section: str, key: str, *, inverted: bool = False
+) -> bool | None:
+    """Read strict source flags, not SDK compatibility defaults."""
+    block = data.get(section)
+    value = power_state(block.get(key)) if isinstance(block, Mapping) else None
+    return value if value is None or not inverted else not value
 
 
 def _supports_wifi_status_light(data: dict[str, Any]) -> bool:
@@ -588,14 +598,18 @@ _STATIC_SWITCHES: tuple[EzvizSwitchEntityDescription, ...] = (
     EzvizSwitchEntityDescription(
         key="push_notify_alarm",
         translation_key="push_notify_alarm",
-        value_fn=lambda d: d.get("push_notify_alarm"),
+        observed_value_fn=lambda d: _notification_observation(
+            d, "NODISTURB", "alarmEnable", inverted=True
+        ),
         method=lambda client, serial, enable: client.do_not_disturb(serial, enable ^ 1),
     ),
     EzvizSwitchEntityDescription(
         key="push_notify_call",
         translation_key="push_notify_call",
         supported_ext_key=str(SupportExt.SupportAlarmVoice.value),
-        value_fn=lambda d: d.get("push_notify_call"),
+        observed_value_fn=lambda d: _notification_observation(
+            d, "NODISTURB", "callingEnable", inverted=True
+        ),
         method=lambda client, serial, enable: client.set_answer_call(
             serial, enable ^ 1
         ),
@@ -603,7 +617,9 @@ _STATIC_SWITCHES: tuple[EzvizSwitchEntityDescription, ...] = (
     EzvizSwitchEntityDescription(
         key="offline_notify",
         translation_key="offline_notify",
-        value_fn=lambda d: d.get("offline_notify"),
+        observed_value_fn=lambda d: _notification_observation(
+            d, "deviceInfos", "offlineNotify"
+        ),
         method=lambda client, serial, enable: client.set_offline_notification(
             serial, enable
         ),
@@ -792,12 +808,15 @@ class EzvizSwitch(EzvizEntity, SwitchEntity):
     @property
     @override
     def available(self) -> bool:
-        """Keep routed switches unavailable without matching observations."""
-        return super().available and (
-            self.entity_description.channel_switch is None
-            or _is_desc_supported(
-                self.data, self.entity_description, self._switch_states()
+        """Keep observation-backed switches unavailable without a valid value."""
+        if not super().available:
+            return False
+        if self.entity_description.observed_value_fn is not None:
+            return self.is_on is not None and _is_desc_supported(
+                self.data, self.entity_description, {}
             )
+        return self.entity_description.channel_switch is None or _is_desc_supported(
+            self.data, self.entity_description, self._switch_states()
         )
 
     @property
@@ -809,6 +828,8 @@ class EzvizSwitch(EzvizEntity, SwitchEntity):
                 self.data, switch_type, self._switch_states()
             )
             return states.get(switch_type.value)
+        if (observe := self.entity_description.observed_value_fn) is not None:
+            return observe(self.data)
         if (value_fn := self.entity_description.value_fn) is not None:
             return bool(value_fn(self.data))
         return None
@@ -858,6 +879,15 @@ class EzvizSwitch(EzvizEntity, SwitchEntity):
             (self._serial, app_name, on, resource_id),
         )
 
+    def _prepare_legacy_switch(self, on: bool) -> SettingCommand:
+        if self.entity_description.observed_value_fn is not None and not self.available:
+            raise HomeAssistantError("EZVIZ notification setting is unavailable")
+        method = self.entity_description.method
+        assert method is not None
+        return SettingCommand(
+            method, (self.coordinator.ezviz_client, self._serial, int(on))
+        )
+
     async def _async_set_switch(self, on: bool) -> None:
         try:
             if (switch_type := self.entity_description.channel_switch) is not None:
@@ -871,13 +901,8 @@ class EzvizSwitch(EzvizEntity, SwitchEntity):
             elif self.entity_description.snapshot_osd:
                 await self.async_write_setting(prepare=lambda: self._prepare_osd(on))
             else:
-                method = self.entity_description.method
-                assert method is not None
                 await self.async_write_setting(
-                    method,
-                    self.coordinator.ezviz_client,
-                    self._serial,
-                    int(on),
+                    prepare=lambda: self._prepare_legacy_switch(on)
                 )
         except (HTTPError, PyEzvizError, InvalidHost, OSError, TimeoutError) as err:
             raise request_error("Set switch", err) from err
@@ -930,7 +955,18 @@ def _outlet_recovery_state(state: DeviceState | None) -> bool | None:
     support = data.get("supportExt")
     if not isinstance(support, Mapping) or integer_code(support.get("189")) != 1:
         return None
-    if not _not_reported_shared(state.as_dict()):
+    resources = data.get("resourceInfos")
+    # Old SDKs omit resourceInfos; no evidence is not permission to write.
+    if (
+        not isinstance(resources, (list, tuple))
+        or not resources
+        or not all(
+            isinstance(row, Mapping)
+            and row.get("deviceSerial") == state.serial
+            and integer_code(row.get("shareType")) in (0, 1)
+            for row in resources
+        )
+    ):
         return None
     return _explicit_channel_one_switch(data, DeviceSwitchType.OUTLET_RECOVER)
 

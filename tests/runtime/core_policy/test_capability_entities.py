@@ -38,6 +38,7 @@ from tests.runtime.core_policy.test_state_boundary import (
 # Register the shared synthetic SDK poll fixture in this module.
 producer = state_producer
 
+RECOVERY_ID = "PLUG01_outlet_power_recovery"
 HUMAN_LIGHT_ID = "CAM001_DEVICE_HUMAN_RELATE_LIGHT"
 HUMAN_LIGHT_OFF = {"type": 41, "channelNo": 1, "enable": 0}
 
@@ -207,6 +208,9 @@ async def test_network_metadata_is_discovered_late_without_cluttering_other_devi
         "ssid": "Synthetic",
         "signal": "0",
     }
+    records["CAM002"] = deepcopy(records["CAM001"])
+    records["CAM002"]["deviceInfos"]["deviceSerial"] = "CAM002"
+    records["CAM002"]["WIFI"] = {}
     records["PLUG01"]["WIFI"] = {
         "netType": "wire",
         "ssid": "Old wireless",
@@ -220,6 +224,7 @@ async def test_network_metadata_is_discovered_late_without_cluttering_other_devi
     camera_id = registry.async_get_entity_id("sensor", DOMAIN, "CAM001_wifi_signal")
     assert hass.states.get(camera_id).state == "0"
     assert registry.async_get(camera_id).disabled_by is None
+    assert registry.async_get_entity_id("sensor", DOMAIN, "CAM002_wifi_signal") is None
     plug_type = registry.async_get_entity_id("sensor", DOMAIN, "PLUG01_network_type")
     assert (
         registry.async_get(plug_type).disabled_by
@@ -229,6 +234,7 @@ async def test_network_metadata_is_discovered_late_without_cluttering_other_devi
     assert registry.async_get_entity_id("sensor", DOMAIN, "PLUG01_wifi_signal") is None
     assert registry.async_get_entity_id("sensor", DOMAIN, "LIGHT1_wifi_signal") is None
 
+    records["CAM002"]["WIFI"] = deepcopy(records["CAM001"]["WIFI"])
     records["CAM001"]["WIFI"] = {"netType": "wire", "ssid": "Synthetic", "signal": 60}
     records["PLUG01"]["WIFI"] = {
         "netType": "wireless",
@@ -238,6 +244,9 @@ async def test_network_metadata_is_discovered_late_without_cluttering_other_devi
     records["LIGHT1"]["WIFI"] = {"netType": "wifi", "ssid": "Synthetic", "signal": "94"}
     await poll(hass, account)
     assert hass.states.get(camera_id).state == "unavailable"
+    late_id = registry.async_get_entity_id("sensor", DOMAIN, "CAM002_wifi_signal")
+    assert registry.async_get(late_id).disabled_by is None
+    assert hass.states.get(late_id).state == "0"
     assert len(calls) == 2
     for serial in ("PLUG01", "LIGHT1"):
         for key in ("wifi_ssid", "wifi_signal", "network_type"):
@@ -558,6 +567,7 @@ def test_outlet_recovery_uses_only_explicit_channel_one(
         "status": 1,
         "is_on": True,
         "supportExt": {"189": "1"},
+        "resourceInfos": [{"deviceSerial": "test", "shareType": 1}],
         "SWITCH": [
             {"type": 600, "channelNo": 0, "enable": 1},
             *[{"type": 600, **row} for row in channel_rows],
@@ -565,3 +575,198 @@ def test_outlet_recovery_uses_only_explicit_channel_one(
     }
     state = PlugState("test", "plug", values, DeviceCapabilities(frozenset()))
     assert switch._outlet_recovery_state(state) is expected
+
+
+async def test_outlet_recovery_requires_ownership_through_pagelist_and_write_lock(
+    hass: HomeAssistant,
+    account: EzvizDataUpdateCoordinator,
+    platforms: list[EntityPlatform],
+    producer: Producer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Shared or unproven ownership must never let a real SDK command through."""
+    api, records, _ = producer
+    monkeypatch.delattr(api, "get_device_records")
+    plug = records["PLUG01"]["deviceInfos"]
+    plug["supportExt"] = {"189": "1"}
+    resource = {"deviceSerial": "PLUG01", "resourceId": "one", "shareType": 2}
+    page = {
+        "meta": {"code": 200},
+        "page": {"hasNext": False},
+        "deviceInfos": [plug],
+        "resourceInfos": [resource],
+        "SWITCH": {
+            "PLUG01": [
+                {"type": 14, "channelNo": 0, "enable": 1},
+                {"type": 600, "channelNo": 0, "enable": 1},
+                {"type": 600, "channelNo": 1, "enable": "0"},
+            ]
+        },
+    }
+    sent: list[tuple[str, str]] = []
+
+    def request(method: str, path: str, **kwargs: object) -> dict:
+        if (method, path) == ("GET", "/v3/userdevices/v1/resources/pagelist"):
+            return deepcopy(page)
+        sent.append((method, path))
+        return {"meta": {"code": 200}}
+
+    monkeypatch.setattr(api, "_request_json", request)
+    await poll(hass, account)
+    platform = await install(hass, account, platforms, "switch")
+    registry = er.async_get(hass)
+    assert registry.async_get_entity_id("switch", DOMAIN, RECOVERY_ID) is None
+    relay_id = registry.async_get_entity_id("switch", DOMAIN, "PLUG01_power")
+    assert hass.states.get(relay_id).state == "on"
+
+    state = account.device_state("PLUG01")
+    assert isinstance(state, PlugState)
+    if "resourceInfos" not in state.values:
+        # The published SDK drops these rows; even otherwise valid telemetry
+        # cannot qualify a recovery switch or permit a write on that version.
+        recovery = switch.EzvizOutletRecovery(account, "PLUG01")
+        assert not recovery.available
+        with pytest.raises(HomeAssistantError, match="recovery is unavailable"):
+            await recovery.async_turn_on()
+        assert not sent
+        return
+
+    assert state.as_dict()["resourceInfos"] == [resource]
+    # A different resource's owned row must not override a shared row.
+    page["resourceInfos"].append({**resource, "resourceId": "two", "shareType": 1})
+    await poll(hass, account)
+    assert registry.async_get_entity_id("switch", DOMAIN, RECOVERY_ID) is None
+
+    page["resourceInfos"] = []
+    await poll(hass, account)
+    assert registry.async_get_entity_id("switch", DOMAIN, RECOVERY_ID) is None
+    resource["shareType"] = "1"
+    page["resourceInfos"] = [resource]
+    entity_id = enable(hass, account, "switch", RECOVERY_ID)
+    await poll(hass, account)
+    recovery = platform.entities[entity_id]
+    assert hass.states.get(entity_id).state == "off"
+    await recovery.async_turn_on()
+    assert hass.states.get(entity_id).state == "off"  # No optimistic state.
+
+    queued = asyncio.Event()
+    real_owned = account.async_execute_owned
+
+    async def mark_queued(operation: Coroutine[Any, Any, None]) -> None:
+        queued.set()
+        await real_owned(operation)
+
+    monkeypatch.setattr(account, "async_execute_owned", mark_queued)
+    async with account.settings._write_lock:
+        pending = asyncio.create_task(recovery.async_turn_off())
+        async with asyncio.timeout(2):
+            await queued.wait()
+            resource["shareType"] = "2"
+            await account.async_refresh()
+    with pytest.raises(HomeAssistantError, match="recovery is unavailable"):
+        await pending
+    assert hass.states.get(entity_id).state == "unavailable"
+    assert hass.states.get(relay_id).state == "on"
+    assert sent == [("PUT", "/v3/devices/PLUG01/1/1/600/switchStatus")]
+
+
+@pytest.mark.parametrize(
+    ("key", "section", "raw_key", "inverted", "route", "form_key"),
+    [
+        (
+            "push_notify_alarm",
+            "NODISTURB",
+            "alarmEnable",
+            True,
+            ("PUT", "/v3/alarms/CAM001/1/nodisturb"),
+            "enable",
+        ),
+        (
+            "push_notify_call",
+            "NODISTURB",
+            "callingEnable",
+            True,
+            ("PUT", "/v3/calling/CAM001/nodisturb"),
+            "switchStatus",
+        ),
+        (
+            "offline_notify",
+            "deviceInfos",
+            "offlineNotify",
+            False,
+            ("POST", "/api/device/notify/switch"),
+            "status",
+        ),
+    ],
+)
+async def test_legacy_notifications_require_valid_raw_observation_and_recheck_writes(
+    hass: HomeAssistant,
+    account: EzvizDataUpdateCoordinator,
+    platforms: list[EntityPlatform],
+    producer: Producer,
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+    section: str,
+    raw_key: str,
+    inverted: bool,
+    route: tuple[str, str],
+    form_key: str,
+) -> None:
+    """Keep the legacy IDs/routes but never trust SDK compatibility booleans."""
+    api, records, _ = producer
+    camera = records["CAM001"]
+    camera["deviceInfos"]["supportExt"] = {"7": "1"}
+    camera["NODISTURB"] = {"enable": 0}
+    entity_id = enable(hass, account, "switch", f"CAM001_{key}")
+    sent: list[tuple[str, str, object]] = []
+
+    def request(
+        method: str, path: str, *, data: dict[str, object], **kwargs: object
+    ) -> dict:
+        sent.append((method, path, data[form_key]))
+        return {"meta": {"code": 200}, "resultCode": 0}
+
+    monkeypatch.setattr(api, "_request_json", request)
+    await poll(hass, account)
+    platform = await install(hass, account, platforms, "switch")
+    ent = platform.entities[entity_id]
+    assert hass.states.get(entity_id).state == "unavailable"  # No raw key.
+    for invalid in (None, 2, "false", 0.0, [0]):
+        camera[section][raw_key] = invalid
+        await poll(hass, account)
+        assert ent.is_on is None
+        assert hass.states.get(entity_id).state == "unavailable"
+    with pytest.raises(HomeAssistantError, match="setting is unavailable"):
+        await ent.async_turn_on()
+    with pytest.raises(HomeAssistantError, match="setting is unavailable"):
+        await ent.async_turn_off()
+    assert not sent
+
+    for raw, flag in (("0", False), (True, True), (0, False), ("1", True)):
+        camera[section][raw_key] = raw
+        await poll(hass, account)
+        assert hass.states.get(entity_id).state == ("on" if flag != inverted else "off")
+
+    await ent.async_turn_on()
+    await ent.async_turn_off()
+    assert sent == [(*route, int(not inverted)), (*route, int(inverted))]
+    assert hass.states.get(entity_id).state == ("off" if inverted else "on")
+
+    queued = asyncio.Event()
+    real_owned = account.async_execute_owned
+
+    async def mark_queued(operation: Coroutine[Any, Any, None]) -> None:
+        queued.set()
+        await real_owned(operation)
+
+    monkeypatch.setattr(account, "async_execute_owned", mark_queued)
+    async with account.settings._write_lock:
+        pending = asyncio.create_task(ent.async_turn_on())
+        async with asyncio.timeout(2):
+            await queued.wait()
+            del camera[section][raw_key]
+            await account.async_refresh()
+    with pytest.raises(HomeAssistantError, match="setting is unavailable"):
+        await pending
+    assert len(sent) == 2
+    assert hass.states.get(entity_id).state == "unavailable"

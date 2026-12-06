@@ -49,9 +49,11 @@ of the shared 30-second cloud poll; this is not a local-only integration.
   known online state; retained stale values are not current measurements.
 - [Optional device diagnostics and settings](docs/capability-coverage.md) include
   cloud connectivity, observed Wi-Fi details on bulbs/plugs, raw contact/siren
-  settings, and Human-activated light on qualifying cameras. New entities are
-  disabled by default. Bulb/plug energy measurements and unverified detector
-  alarm states are not inferred from device type.
+  settings, and Human-activated light on qualifying cameras. New optional
+  entities are disabled by default; camera network sensors keep their existing
+  defaults. See the linked guide for Wi-Fi and notification automation changes.
+  Bulb/plug energy measurements and unverified detector alarm states are not
+  inferred from device type.
 - Cameras with device-wide alarm-light support expose one **Alarm light**.
   The alarm-light capability flag is required; switch rows alone do not prove
   support for device-wide or independent lens control. **Flicker light on movement** remains a separate setting.

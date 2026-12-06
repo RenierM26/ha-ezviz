@@ -4,14 +4,20 @@
 
 - Add optional cloud connectivity, network diagnostics on bulbs/plugs and
   indoor monitors, and read-only contact/siren setting diagnostics. Camera
-  Wi-Fi sensors can appear after a later poll and do not report cached wireless
-  readings when the device reports Ethernet.
+  network sensors can appear after a later poll, using their existing
+  enabled-by-default policy.
+- **Breaking:** Existing camera Wi-Fi signal and SSID sensors report
+  `unavailable` on Ethernet instead of stale wireless values. Update
+  [automations that use those states](docs/capability-coverage.md#automation-compatibility).
+- Alarm, call and offline notification switches now require valid reported
+  state and refuse writes when unavailable. Offline notification `"0"` is off.
 - Add an opt-in Human-activated light switch only for cameras reporting the
   matching mode and a known channel-1 state. Existing switch routes are unchanged.
 
-- Add opt-in outlet power-loss recovery for plugs that report support and
-  unambiguous channel-1 readback. The existing relay switch is unchanged.
-- Require published SDK 2.9.1 for its channel-specific plug switch observations.
+- Gate opt-in outlet power-loss recovery on explicit ownership, capability and
+  unambiguous channel-1 readback. It stays hidden on SDK 2.9.1, which preserves
+  channel-specific switch observations but not plug ownership metadata. Existing
+  relay controls are unchanged. The SDK minimum remains 2.9.1 for this branch.
 - **Breaking:** The upcoming release requires Home Assistant 2026.11.3 or later.
   Upgrade Home Assistant first or stay on EZVIZ 0.4.2.
 
