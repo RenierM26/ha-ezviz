@@ -23,9 +23,11 @@ not change the displayed value; the next successful observation does.
 ## What remains gated
 
 - **Outlet power-loss recovery:** the app uses switch 600 on the selected channel
-  (default 1). The current SDK plug snapshot exposes device-wide switch state,
-  not the raw channel-1 recovery observation. Keep this out of Home Assistant
-  until the SDK can pair the right readback with the app's write route.
+  (default 1). The released SDKs qualified here do not preserve the raw
+  channel-1 recovery observation in plug snapshots. The SDK readback change
+  has merged in [pyEzvizApi #514](https://github.com/RenierM26/pyEzvizApi/pull/514)
+  but is not released or required by this integration. No outlet-recovery
+  entity is added here.
 - **Plug power/energy and detector controls:** require model evidence for the
   measurements and units, or the exact read/write route and allowed values. Do
   not turn observed detector configuration or raw alarm codes into controls.
