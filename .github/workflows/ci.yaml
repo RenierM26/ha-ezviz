@@ -118,7 +118,7 @@ jobs:
           python-version: "3.14"
       - name: Install isolated real-HA runtime and published SDK
         run: |
-          python -m pip install -r tests/runtime/requirements.txt "homeassistant==2026.11.3" -r requirements/sdk.txt
+          python -m pip install -r tests/runtime/requirements-ha-2026.11.3.txt -r requirements/sdk.txt
           python -m pip check
       - name: Actual HA storage, inventory, config, commands and lifecycle controls
         run: python tools/check.py acceptance
@@ -142,8 +142,10 @@ jobs:
         with:
           python-version: "3.14"
       - name: Install native HA without the version-pinned HA pytest plugin
+        env:
+          HA_VERSION: ${{ matrix.ha-version }}
         run: |
-          python -m pip install -r tests/runtime/requirements.txt "homeassistant==${{ matrix.ha-version }}" -r requirements/sdk.txt
+          python -m pip install -r "tests/runtime/requirements-ha-$HA_VERSION.txt" -r requirements/sdk.txt
           python -m pip check
       - name: Native runtime, plugin isolation and coverage contract
         run: python tools/check.py native
@@ -160,13 +162,10 @@ jobs:
         include:
           - profile: acceptance
             ha-version: "2026.11.3"
-            requirements: tests/runtime/requirements.txt
           - profile: native
             ha-version: "2026.11.3"
-            requirements: tests/runtime/requirements.txt
           - profile: native
             ha-version: "2026.12.0"
-            requirements: tests/runtime/requirements.txt
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -178,9 +177,8 @@ jobs:
       - name: Install matching HA profile and published SDK candidate
         env:
           HA_VERSION: ${{ matrix.ha-version }}
-          REQUIREMENTS: ${{ matrix.requirements }}
         run: |
-          python -m pip install -r "$REQUIREMENTS" "homeassistant==$HA_VERSION" -r requirements/sdk-candidate.txt
+          python -m pip install -r "tests/runtime/requirements-ha-$HA_VERSION.txt" -r requirements/sdk-candidate.txt
           python -m pip check
       - name: Run the existing HA regression profile against the candidate
         env:

@@ -66,7 +66,7 @@ boundaries remain synthetic. They do not establish production boot, real camera
 captures, broker delivery or player/browser compatibility.
 
 ```sh
-python -m pip install -r tests/runtime/requirements.txt -r requirements/sdk.txt homeassistant==2026.12.0
+python -m pip install -r tests/runtime/requirements-ha-2026.12.0.txt -r requirements/sdk.txt
 python -m pytest --asyncio-mode=auto -o asyncio_default_fixture_loop_scope=function tests/runtime
 ```
 

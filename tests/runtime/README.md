@@ -1,10 +1,11 @@
 # Native Home Assistant tests
 
-> This branch requires published SDK 2.6.0. See [multi-lens support](../../docs/multi-lens.md).
+> Install the published SDK pinned in [requirements/sdk.txt](../../requirements/sdk.txt).
 
 These tests run on the minimum supported HA 2026.11.3 and current HA 2026.12.0,
 with the published minimum SDK, without overriding HA's dependencies or applying
-version-pinned test-plugin patches. `conftest.py` provides isolated real HA core,
+version-pinned test-plugin patches. Use the matching requirements profile so
+PyAV agrees with HA's `stream` manifest. `conftest.py` provides isolated real HA core,
 config entries, registries and storage, and prohibits network connections and DNS.
 
 ## Config flow
@@ -36,7 +37,7 @@ CI requires **100% statement and branch coverage** of `config_flow.py`,
 both HA versions. Extracted helpers remain inside the same gate. Defensive exception handlers are included, not marked `no cover`.
 
 ```sh
-python -m pip install -r tests/runtime/requirements.txt 'homeassistant==2026.12.0' 'pyezvizapi==2.6.0'
+python -m pip install -r tests/runtime/requirements-ha-2026.12.0.txt -r requirements/sdk.txt
 python tools/check.py native
 ```
 

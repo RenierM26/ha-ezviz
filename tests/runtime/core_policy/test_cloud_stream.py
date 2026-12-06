@@ -3,7 +3,10 @@
 import asyncio
 from datetime import UTC, datetime
 from importlib import import_module
+from importlib.metadata import version
+from importlib.resources import files
 from io import BytesIO
+import json
 from pathlib import Path
 import socket
 from threading import Event
@@ -50,6 +53,14 @@ from tests.runtime.core_policy.test_camera_channels import add, dual
 integration = test_camera_channels.integration
 
 _LOOPBACK_CONNECT = socket.socket.connect
+
+
+def test_pyav_matches_home_assistant_stream_requirement() -> None:
+    """Qualify playback with the PyAV version used by the installed HA stream."""
+    manifest = json.loads(
+        files("homeassistant.components.stream").joinpath("manifest.json").read_text()
+    )
+    assert f"av=={version('av')}" in manifest["requirements"]
 
 
 @pytest.mark.parametrize("cancel", [False, True])

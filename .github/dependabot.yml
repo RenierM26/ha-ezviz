@@ -16,15 +16,19 @@ updates:
       interval: weekly
     open-pull-requests-limit: 3
   - package-ecosystem: pip
-    directories: ['/', '/requirements', '/tests/runtime']
+    directory: /
     schedule:
       interval: weekly
       day: monday
       time: '06:00'
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
+    # Exclude files from routine version scans, not security updates. Both
+    # wrappers are excluded because their -r includes reach protected pins.
+    exclude-paths:
+      - requirements/dev.txt
+      - requirements/lint.txt
+      - 'requirements/sdk*.txt'
+      - 'tests/**/requirements*.txt'
     groups:
       development-tooling:
         patterns: ['*']
-        exclude-patterns: [homeassistant, pyezvizapi]
-    # Compatibility profiles are deliberately reviewed as separate upgrade PRs.
-    # The tooling group never absorbs HA or the SDK.
