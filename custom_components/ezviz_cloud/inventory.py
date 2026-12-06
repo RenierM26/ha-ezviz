@@ -25,12 +25,10 @@ def async_add_inventory_entities(
     coordinator: EzvizDataUpdateCoordinator,
     entry: EzvizConfigEntry,
     add: AddConfigEntryEntitiesCallback,
-    kind: DeviceKind,
-    factory: Callable[
-        [EzvizDataUpdateCoordinator, str, DeviceState], Iterable[EzvizInventoryEntity]
-    ],
+    kind: DeviceKind | None,
+    factory: Callable[[EzvizDataUpdateCoordinator, str, DeviceState], Iterable[Entity]],
 ) -> None:
-    """Discover additions/observed properties without another network refresh."""
+    """Discover observed entities for one family, or across the accepted inventory."""
     _async_discover_entities(
         coordinator,
         entry,

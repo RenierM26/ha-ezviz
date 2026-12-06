@@ -16,7 +16,7 @@ rewrite; flow behavior is covered by the native HA tests.
   3.14.2+. If you cannot upgrade HA to 2026.11.3, stay on EZVIZ 0.4.2. Do not
   replace HA OS/Container's managed Python.
 - Do not run this alongside built-in EZVIZ: its `pyezvizapi==1.0.5.0` pin conflicts
-  with this line's `>=2.8.0` requirement. The narrowly documented CI exception is
+  with this line's `>=2.9.1` requirement. The narrowly documented CI exception is
   not proof that both can load together. Do not force-install SDK packages into
   HA to hide a dependency conflict.
 - For an existing installation, first read [upgrading and rollback](upgrading.md).

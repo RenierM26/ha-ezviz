@@ -1,2 +1,2 @@
-# Published SDK under compatibility test; not the release minimum.
-pyezvizapi==2.9.0
+# Published SDK for the candidate CI profile; currently matches the runtime minimum.
+pyezvizapi==2.9.1

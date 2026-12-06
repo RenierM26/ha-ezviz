@@ -139,7 +139,10 @@ async def test_mixed_inventory_all_platforms_and_stable_camera_identity(hass, cl
     assert not binary[0].entity_registry_enabled_default
     assert [e.unique_id for e in entities if isinstance(e, EzvizInventoryLight)] == ["LIGHT1_power"]
     assert [e.unique_id for e in entities if isinstance(e, EzvizInventoryPlug)] == ["PLUG01_power"]
-    assert all(e.available for e in entities)
+    assert {e.unique_id for e in entities if not e.available} == {
+        "CAM001_push_notify_alarm",
+        "CAM001_offline_notify",
+    }
     for e in entities:
         assert e.device_info.identifiers == {(DOMAIN, e._serial)}
 

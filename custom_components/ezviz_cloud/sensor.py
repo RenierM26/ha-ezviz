@@ -2,9 +2,11 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import math
 from typing import Any, cast, override
 
 from pyezvizapi.constants import SupportExt
+from pyezvizapi.devices.firmware import integer_code
 from pyezvizapi.devices.snapshot import DeviceState
 
 from homeassistant.components.sensor import (
@@ -12,7 +14,12 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorEntityDescription,
 )
-from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfInformation
+from homeassistant.const import (
+    MAX_LENGTH_STATE_STATE,
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfInformation,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -28,7 +35,6 @@ from .utility import (
     network_type_value,
     passes_description_gates,
     sd_card_capacity_gb,
-    wifi_signal_value,
     wifi_ssid_value,
 )
 
@@ -44,6 +50,7 @@ class EzvizSensorEntityDescription(SensorEntityDescription):
     supported_ext_value: list[str] | None = None
     required_device_categories: tuple[str, ...] | None = None
     is_supported_fn: Callable[[dict[str, Any]], bool] | None = None
+    requires_value: bool = False
 
 
 def _is_desc_supported(
@@ -80,6 +87,68 @@ def _sd_card_status(data: dict[str, Any]) -> str | None:
     return None
 
 
+def _network_data(data: dict[str, Any]) -> dict[str, Any]:
+    """Adapt the SDK bulb/plug Wi-Fi projection to the common metadata shape."""
+    wifi = data.get("WIFI", data.get("wifiInfos"))
+    return {"WIFI": wifi} if isinstance(wifi, dict) else {}
+
+
+def _network_type(data: dict[str, Any]) -> str | None:
+    """Use only the SDK's reported connection type."""
+    value = network_type_value(_network_data(data))
+    return (
+        value
+        if value and value.strip() and len(value) <= MAX_LENGTH_STATE_STATE
+        else None
+    )
+
+
+def _wifi_ssid(data: dict[str, Any]) -> str | None:
+    """An Ethernet report does not make a cached wireless network current."""
+    if _network_type(data) == "ethernet":
+        return None
+    value = wifi_ssid_value(_network_data(data))
+    return (
+        value
+        if value and value.strip() and len(value) <= MAX_LENGTH_STATE_STATE
+        else None
+    )
+
+
+def _wifi_signal(data: dict[str, Any]) -> int | None:
+    """Accept whole percentages only; zero is an actual observation."""
+    if _wifi_ssid(data) is None:
+        return None
+    signal = integer_code(_network_data(data)["WIFI"].get("signal"))
+    return signal if signal is not None and 0 <= signal <= 100 else None
+
+
+NETWORK_SENSORS: tuple[EzvizSensorEntityDescription, ...] = (
+    EzvizSensorEntityDescription(
+        key="wifi_signal",
+        translation_key="wifi_signal",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=PERCENTAGE,
+        value_fn=_wifi_signal,
+        requires_value=True,
+    ),
+    EzvizSensorEntityDescription(
+        key="wifi_ssid",
+        translation_key="wifi_ssid",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_wifi_ssid,
+        requires_value=True,
+    ),
+    EzvizSensorEntityDescription(
+        key="network_type",
+        translation_key="network_type",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_network_type,
+        requires_value=True,
+    ),
+)
+
+
 SENSORS: tuple[EzvizSensorEntityDescription, ...] = (
     EzvizSensorEntityDescription(
         key="battery_level",
@@ -88,28 +157,6 @@ SENSORS: tuple[EzvizSensorEntityDescription, ...] = (
         value_fn=lambda d: d.get("battery_level"),
         # Supported when battery_level is present in data
         is_supported_fn=lambda d: d.get("battery_level") is not None,
-    ),
-    EzvizSensorEntityDescription(
-        key="wifi_signal",
-        translation_key="wifi_signal",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        native_unit_of_measurement=PERCENTAGE,
-        value_fn=wifi_signal_value,
-        is_supported_fn=lambda d: wifi_signal_value(d) is not None,
-    ),
-    EzvizSensorEntityDescription(
-        key="wifi_ssid",
-        translation_key="wifi_ssid",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=wifi_ssid_value,
-        is_supported_fn=lambda d: wifi_ssid_value(d) is not None,
-    ),
-    EzvizSensorEntityDescription(
-        key="network_type",
-        translation_key="network_type",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=network_type_value,
-        is_supported_fn=lambda d: network_type_value(d) is not None,
     ),
     EzvizSensorEntityDescription(
         key="sd_card_capacity",
@@ -127,6 +174,7 @@ SENSORS: tuple[EzvizSensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         options=["no_card", "normal", "other"],
         value_fn=_sd_card_status,
+        requires_value=True,
         is_supported_fn=lambda d: (
             str(SupportExt.SupportDisk.value) in (d.get("supportExt") or {})
             or sd_card_capacity_gb(d) is not None
@@ -247,11 +295,14 @@ async def async_setup_entry(
         entry,
         coordinator,
         platform_domain="sensor",
-        allowed_keys=tuple(desc.key for desc in SENSORS),
+        allowed_keys=tuple(desc.key for desc in (*SENSORS, *NETWORK_SENSORS)),
     )
 
     async_add_inventory_entities(
         coordinator, entry, async_add_entities, "detector", detector_sensors
+    )
+    async_add_inventory_entities(
+        coordinator, entry, async_add_entities, None, network_sensors
     )
 
     async_add_entities(
@@ -295,10 +346,9 @@ class EzvizSensor(EzvizEntity, SensorEntity):
     @property
     @override
     def available(self) -> bool:
-        """Keep missing SD telemetry distinct from a reported empty slot."""
+        """Do not display a missing required observation as a reading."""
         return super().available and (
-            self.entity_description.key != "sd_card_status"
-            or self.native_value is not None
+            not self.entity_description.requires_value or self.native_value is not None
         )
 
     @property
@@ -306,6 +356,27 @@ class EzvizSensor(EzvizEntity, SensorEntity):
     def native_value(self) -> StateType:
         """Return the sensor's value from the coordinator snapshot."""
         return self.entity_description.value_fn(self.data)
+
+
+class EzvizOptionalNetworkSensor(EzvizSensor):
+    """Do not enable new bulb, monitor or plug diagnostics automatically."""
+
+    _attr_entity_registry_enabled_default = False
+
+
+def network_sensors(
+    coordinator: EzvizDataUpdateCoordinator, serial: str, state: DeviceState
+) -> list[EzvizSensor]:
+    """Discover valid telemetry later as well, without another network request."""
+    if not coordinator.device_is_current(serial):
+        return []
+    entity_type = EzvizSensor if state.kind == "camera" else EzvizOptionalNetworkSensor
+    data = coordinator.device_data(serial)
+    return [
+        entity_type(coordinator, serial, desc)
+        for desc in NETWORK_SENSORS
+        if desc.value_fn(data) is not None
+    ]
 
 
 DETECTOR_SENSORS = (
@@ -327,19 +398,44 @@ DETECTOR_SENSORS = (
             "siren_work_state",
             "zigbee_signal",
             "power_mode",
+            "door_open_remind",
+            "door_closed_remind",
+            "door_open_gateway_alarm",
+            "door_closed_gateway_alarm",
+            "door_open_detection_time",
+            "siren_alarm_volume",
+            "siren_alarm_duration",
+            "siren_tamper_detection",
+            "siren_motion_detection",
         )
     ),
 )
+
+
+def _detector_value(state: DeviceState, key: str) -> StateType:
+    """Keep usable raw scalars without guessing model-specific codes or units."""
+    if state.capabilities.has(key) is not True:
+        return None
+    if key == "battery_level":
+        return state.battery_level
+    value = state.values.get(key)
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, str):
+        return value if value.strip() and len(value) <= MAX_LENGTH_STATE_STATE else None
+    return value if isinstance(value, (int, float)) else None
 
 
 def detector_sensors(
     coordinator: EzvizDataUpdateCoordinator, serial: str, state: DeviceState
 ) -> list[EzvizDetectorSensor]:
     """Create only observed detector sensor readings."""
+    if not coordinator.device_is_current(serial):
+        return []
     return [
         EzvizDetectorSensor(coordinator, serial, desc)
         for desc in DETECTOR_SENSORS
-        if state.capabilities.has(desc.key) is True
+        if _detector_value(state, desc.key) is not None
     ]
 
 
@@ -361,10 +457,6 @@ class EzvizDetectorSensor(EzvizInventoryEntity, SensorEntity):
     @override
     def native_value(self) -> StateType:
         """Return the cached reading without inventing enum semantics."""
-        state = self.device_state
-        if state is None:
+        if (state := self.device_state) is None:
             return None
-        if self.entity_description.key == "battery_level":
-            return state.battery_level
-        value = state.values.get(self.entity_description.key)
-        return value if isinstance(value, (str, int, float, bool)) else None
+        return _detector_value(state, self.entity_description.key)

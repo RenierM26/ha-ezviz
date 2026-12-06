@@ -25,7 +25,7 @@ def record_audio_commands(api: Any, command: MagicMock | None = None) -> None:
 
 def audio_wire_fields(kwargs: Mapping[str, Any]) -> Mapping[str, str]:
     """Require the exact request encoding of the selected published SDK pin."""
-    expected = {"2.8.0": "data", "2.9.0": "params"}[version("pyezvizapi")]
+    expected = {"2.8.0": "data", "2.9.0": "params", "2.9.1": "params"}[version("pyezvizapi")]
     other = "params" if expected == "data" else "data"
     assert kwargs.get(other) is None
     return kwargs[expected]
