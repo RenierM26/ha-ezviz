@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add optional cloud connectivity, network diagnostics on bulbs/plugs and
+  indoor monitors, and read-only contact/siren setting diagnostics. Camera
+  Wi-Fi sensors can appear after a later poll and do not report cached wireless
+  readings when the device reports Ethernet.
+- Add an opt-in Human-activated light switch only for cameras reporting the
+  matching mode and a known channel-1 state. Existing switch routes are unchanged.
+
 - Qualify Home Assistant 2026.11.3 and 2026.12.0 with SDK 2.8.0 and 2.9.0.
 - **Breaking:** The upcoming release requires Home Assistant 2026.11.3 or later.
   Upgrade Home Assistant first or stay on EZVIZ 0.4.2.

@@ -259,7 +259,7 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
         """Use the camera push projection, otherwise the detached inventory view."""
         return (self.data or {}).get(serial, self.inventory_data.get(serial, {}))
 
-    def devices_of_kind(self, kind: DeviceKind) -> dict[str, DeviceState]:
+    def devices_of_kind(self, kind: DeviceKind | None) -> dict[str, DeviceState]:
         """Selectors are cached views, not additional SDK/network calls."""
         if self.inventory_snapshot is None:
             return {}

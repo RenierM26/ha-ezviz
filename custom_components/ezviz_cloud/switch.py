@@ -10,13 +10,14 @@ from typing import Any, override
 from pyezvizapi import EzvizClient
 from pyezvizapi.constants import DeviceCatagories, DeviceSwitchType, SupportExt
 from pyezvizapi.devices.channels import reported_video_channel_numbers
+from pyezvizapi.devices.firmware import integer_code
 from pyezvizapi.devices.intercom import (
     ChimeField,
     chime_value,
     label_light_value,
     set_label_light,
 )
-from pyezvizapi.devices.observation import camera_switch_states
+from pyezvizapi.devices.observation import camera_switch_states, power_state
 from pyezvizapi.devices.snapshot import DeviceState, PlugState
 from pyezvizapi.exceptions import HTTPError, InvalidHost, PyEzvizError
 from pyezvizapi.feature import (
@@ -46,13 +47,18 @@ from .entity import (
 )
 from .errors import request_error
 from .intercom import prepare_chime
-from .inventory import async_add_inventory_entities, async_set_power
+from .inventory import (
+    async_add_camera_inventory_entities,
+    async_add_inventory_entities,
+    async_set_power,
+)
 from .local import CONF_LOCAL_CONTROL_AUTH, LocalControlAuth, local_controls_eligible
 from .migration import migrate_unique_ids_with_coordinator
 from .runtime import EzvizConfigEntry
 from .setting_writes import SettingCommand
 from .utility import (
     PortSecurityToggle,
+    SupportExtView,
     intelligent_app_available,
     intelligent_app_value_fn,
     passes_description_gates,
@@ -130,7 +136,11 @@ def _switch_channel_no(
     camera_data: dict[str, Any], switch_type: DeviceSwitchType
 ) -> int | None:
     """Choose an app route, preserving a reported legacy device-wide route."""
-    if switch_type in (DeviceSwitchType.LIGHT_FLICKER, DeviceSwitchType.ALL_DAY_VIDEO):
+    if switch_type in (
+        DeviceSwitchType.LIGHT_FLICKER,
+        DeviceSwitchType.ALL_DAY_VIDEO,
+        DeviceSwitchType.DEVICE_HUMAN_RELATE_LIGHT,
+    ):
         return 1
     if (
         switch_type in _SELECTED_CAMERA_SWITCHES
@@ -171,6 +181,10 @@ def _channel_switch_states(
     device_states: Mapping[int, bool | None],
 ) -> Mapping[int, bool | None]:
     """Read the selected switch without using a sibling lens observation."""
+    if switch_type is DeviceSwitchType.DEVICE_HUMAN_RELATE_LIGHT:
+        state = _human_light_state(camera_data)
+        return {} if state is None else {switch_type.value: state}
+
     channel = _switch_channel_no(camera_data, switch_type)
     if channel is None:
         return {}
@@ -284,8 +298,8 @@ def _supports_status_light(data: dict[str, Any]) -> bool:
     return True
 
 
-def _supports_active_defense_light(data: dict[str, Any]) -> bool:
-    """Use the app's switch-301 state route only for non-shared devices."""
+def _not_reported_shared(data: dict[str, Any]) -> bool:
+    """Reject resources explicitly reported as shared with this account."""
     resources = data.get("resourceInfos")
     shared = isinstance(resources, (list, tuple)) and any(
         isinstance(row, Mapping) and str(row.get("shareType")) == "2"
@@ -303,6 +317,29 @@ def _supports_wifi_status_light(data: dict[str, Any]) -> bool:
         if isinstance(model, str) and model
         else str(data.get("device_sub_category")).casefold() in {"w1", "w3", "w3c"}
     )
+
+
+def _human_light_state(data: dict[str, Any]) -> bool | None:
+    """Recognize the app's specific lighting mode and one unambiguous route."""
+    mode = SupportExtView.from_camera_data(data).get(
+        str(SupportExt.SupportLightRelate.value)
+    )
+    if integer_code(mode) != 3 or not _not_reported_shared(data):
+        return None
+    rows = data.get("SWITCH")
+    if not isinstance(rows, (list, tuple)):
+        return None
+    # Do not use the legacy flat mapping or use unscoped/sibling rows as proof
+    # of the app's fixed channel-1 write route for this new control.
+    observations = {
+        power_state(row.get("enable"))
+        for row in rows
+        if isinstance(row, Mapping)
+        and type(row.get("type")) is int
+        and row["type"] == DeviceSwitchType.DEVICE_HUMAN_RELATE_LIGHT.value
+        and integer_code(row.get("channelNo")) == 1
+    }
+    return observations.pop() if len(observations) == 1 else None
 
 
 def _supplement_light_method(client: EzvizClient, serial: str, enable: int) -> Any:
@@ -413,7 +450,7 @@ _STATIC_SWITCHES: tuple[EzvizSwitchEntityDescription, ...] = (
         device_class=SwitchDeviceClass.SWITCH,
         supported_ext_key=str(SupportExt.SupportActiveDefense.value),
         supported_ext_value=["2"],
-        is_supported_fn=_supports_active_defense_light,
+        is_supported_fn=_not_reported_shared,
         channel_switch=DeviceSwitchType.LIGHT_FLICKER,
     ),
     EzvizSwitchEntityDescription(
@@ -626,9 +663,15 @@ INTELLIGENT_APP_DESCRIPTIONS: tuple[EzvizSwitchEntityDescription, ...] = tuple(
 )
 
 
-SWITCHES: tuple[EzvizSwitchEntityDescription, ...] = (
-    _STATIC_SWITCHES + INTELLIGENT_APP_DESCRIPTIONS
+_HUMAN_ACTIVATED_LIGHT = EzvizSwitchEntityDescription(
+    key="DEVICE_HUMAN_RELATE_LIGHT",
+    translation_key="human_activated_light",
+    entity_category=EntityCategory.CONFIG,
+    entity_registry_enabled_default=False,
+    channel_switch=DeviceSwitchType.DEVICE_HUMAN_RELATE_LIGHT,
 )
+_SETUP_SWITCHES = _STATIC_SWITCHES + INTELLIGENT_APP_DESCRIPTIONS
+SWITCHES = (*_SETUP_SWITCHES, _HUMAN_ACTIVATED_LIGHT)
 
 
 async def async_setup_entry(
@@ -658,10 +701,24 @@ async def async_setup_entry(
             states = camera_switch_states(camera_data)
         entities.extend(
             EzvizSwitch(coordinator, serial, desc)
-            for desc in SWITCHES
+            for desc in _SETUP_SWITCHES
             if _is_desc_supported(camera_data, desc, states)
         )
 
+    def human_light(
+        serial: str, data: dict[str, Any], existing: EzvizSwitch | None
+    ) -> EzvizSwitch | None:
+        if (
+            existing is None
+            and coordinator.device_is_current(serial)
+            and _human_light_state(data) is not None
+        ):
+            return EzvizSwitch(coordinator, serial, _HUMAN_ACTIVATED_LIGHT)
+        return None
+
+    async_add_camera_inventory_entities(
+        coordinator, entry, async_add_entities, human_light
+    )
     async_add_inventory_entities(
         coordinator, entry, async_add_entities, "plug", plug_entities
     )
@@ -758,6 +815,11 @@ class EzvizSwitch(EzvizEntity, SwitchEntity):
             return SettingCommand(
                 partial(client.set_people_detection, channel_no=channel),
                 (self._serial, on),
+            )
+        if switch_type is DeviceSwitchType.DEVICE_HUMAN_RELATE_LIGHT:
+            # Qualify only the app's modern, explicit channel-1 command.
+            return SettingCommand(
+                client.set_switch_v3, (self._serial, switch_type.value, on, channel)
             )
         if switch_type is DeviceSwitchType.ALL_DAY_VIDEO:
             return SettingCommand(

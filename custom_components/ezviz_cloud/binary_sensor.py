@@ -15,6 +15,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .availability import device_observation_current
 from .coordinator import EzvizDataUpdateCoordinator
 from .entity import EzvizEntity, EzvizInventoryEntity
 from .inventory import async_add_inventory_entities
@@ -91,6 +92,9 @@ async def async_setup_entry(
     async_add_inventory_entities(
         coordinator, entry, async_add_entities, "detector", detector_binary_sensors
     )
+    async_add_inventory_entities(
+        coordinator, entry, async_add_entities, None, connectivity_entities
+    )
 
     async_add_entities(
         EzvizBinarySensor(coordinator, serial, desc)
@@ -122,6 +126,44 @@ class EzvizBinarySensor(EzvizEntity, BinarySensorEntity):
     def is_on(self) -> bool:
         """Return the sensor state."""
         return self.entity_description.value_fn(self.data)
+
+
+class EzvizConnectivitySensor(EzvizInventoryEntity, BinarySensorEntity):
+    """Report cloud-reported online/offline, not LAN reachability."""
+
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, coordinator: EzvizDataUpdateCoordinator, serial: str) -> None:
+        """Initialize the per-device diagnostic."""
+        super().__init__(coordinator, serial)
+        self._attr_unique_id = f"{serial}_connectivity"
+
+    @property
+    @override
+    def available(self) -> bool:
+        """A fresh explicit offline value is available; a stale value is not."""
+        return device_observation_current(self.coordinator, self.serial) and (
+            self.is_on is not None
+        )
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """Return only the SDK's decoded status from the account poll."""
+        return state.online if (state := self.device_state) is not None else None
+
+
+def connectivity_entities(
+    coordinator: EzvizDataUpdateCoordinator, serial: str, state: DeviceState
+) -> list[EzvizConnectivitySensor]:
+    """Register only devices which have reported a known cloud status."""
+    return (
+        [EzvizConnectivitySensor(coordinator, serial)]
+        if state.online is not None and coordinator.device_is_current(serial)
+        else []
+    )
 
 
 DETECTOR_BINARY_SENSORS = (

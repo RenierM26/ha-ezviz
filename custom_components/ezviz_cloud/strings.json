@@ -506,6 +506,33 @@
       },
       "power_mode": {
         "name": "Power mode (raw)"
+      },
+      "door_open_remind": {
+        "name": "Open contact reminder (raw)"
+      },
+      "door_closed_remind": {
+        "name": "Closed contact reminder (raw)"
+      },
+      "door_open_gateway_alarm": {
+        "name": "Open contact gateway alarm (raw)"
+      },
+      "door_closed_gateway_alarm": {
+        "name": "Closed contact gateway alarm (raw)"
+      },
+      "door_open_detection_time": {
+        "name": "Open contact detection time (raw)"
+      },
+      "siren_alarm_volume": {
+        "name": "Siren alarm volume (raw)"
+      },
+      "siren_alarm_duration": {
+        "name": "Siren alarm duration (raw)"
+      },
+      "siren_tamper_detection": {
+        "name": "Siren tamper detection setting (raw)"
+      },
+      "siren_motion_detection": {
+        "name": "Siren motion detection setting (raw)"
       }
     },
     "switch": {
@@ -547,6 +574,9 @@
       },
       "flicker_light_on_movement": {
         "name": "Flicker light on movement"
+      },
+      "human_activated_light": {
+        "name": "Human-activated light"
       },
       "pir_motion_activated_light": {
         "name": "PIR motion activated light"

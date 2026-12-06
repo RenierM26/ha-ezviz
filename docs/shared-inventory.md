@@ -7,6 +7,9 @@ known online status (vendor code 1). Missing/unknown status, code 2, a failed po
 or a failed individual device render makes the entity unavailable. A partial
 push event does not clear an account-poll failure.
 
+The optional [Connectivity diagnostic](capability-coverage.md) is the exception:
+it remains available to report a fresh, explicit offline observation.
+
 With the new SDK inventory API, one coordinator poll serves every family. Existing
 camera platforms keep their camera-only dictionary projection and unchanged
 serial-based unique IDs. Non-camera adapters use the same inventory and health.
