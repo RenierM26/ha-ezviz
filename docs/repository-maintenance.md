@@ -13,8 +13,13 @@ Issue forms label reports by type. The path labeler adds area/documentation/
 maintenance labels to PRs, without removing manual labels. `needs-info`,
 `needs-device-testing`, `breaking-change` and `fix` are maintainer decisions;
 the bug-form's area dropdown does not automatically add an area label.
-The labeler uses `pull_request_target` solely for labeling: it never checks out
-or executes PR code, and reads its configuration from the base branch.
+The labeler runs from the default branch after PR CI completes, even if CI
+fails. It uses GitHub's API to match a still-open PR by its head repository,
+branch and commit, including when a fork run has no PR number in its event.
+It reads the default branch's label rules and does not check out code,
+download artifacts or restore caches. It only needs read access to contents
+and write access to PRs; no exception to GitHub's `pull_request_target`
+policy is needed. Fork PRs that require CI approval are labeled after CI runs.
 
 ## Merge gate
 
@@ -57,12 +62,20 @@ See [development](development.md) for the existing Python lint/test profiles.
 
 ## Dependencies and security
 
-Dependabot opens weekly grouped Actions updates and Python development-tooling
-updates, plus HACS Docker updates. HA, its pytest plugin and `pyezvizapi` are
-excluded from the tooling group, not excluded from update proposals. Review their
-individual PRs together with compatibility profiles/minima. Dependabot cannot
-update the manifest's JSON SDK minimum or inline hassfest image automatically;
-maintainers must align those in the PR. See [validation pins](validation-pins.md).
+Dependabot opens weekly grouped Actions and Python tooling updates, plus HACS
+Docker updates. One pip scan groups updates to the independent tooling in
+`requirements/tooling.txt` and `requirements/repository.txt`. The HA and SDK
+profiles and test requirements are excluded from routine version updates.
+This also excludes `requirements/lint.txt` and `requirements/dev.txt`, whose
+`-r` includes would pull the compatibility pins into the scan. The tooling
+and YAML-validation environments are separate from the HA runtime.
+
+Update the HA, SDK and runtime test pins in a dedicated compatibility PR.
+Review the matching Core constraints and run the minimum/current HA and SDK
+candidate jobs together; align the manifest minimum and developer/CI profiles
+when affected. The path exclusions apply only to version updates, and no
+dependency-wide ignores are configured. Review any security update against
+the same compatibility matrix. See [validation pins](validation-pins.md).
 
 Secret scanning, push protection, private vulnerability reporting and Dependabot
 security updates should remain enabled where GitHub supports them. Neither a

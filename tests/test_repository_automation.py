@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 from typing import Any
@@ -172,3 +173,86 @@ def test_reusable_validators_do_not_cancel_each_other_or_the_caller() -> None:
         ).replace("${{ inputs.checkout_ref }}", "a" * 40)
         groups.append(rendered)
     assert len(groups) == len(set(groups)), groups
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or not (shutil.which("jq") and shutil.which("bash")),
+    reason="The GitHub labeler applies its PR lookup with bash and jq",
+)
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("fork", "number=17\n"),
+        ("stale", ""),
+        ("closed", ""),
+        ("wrong-base", ""),
+        ("ambiguous", ""),
+        ("missing-repo", ""),
+        ("api-error", ""),
+    ],
+)
+def test_workflow_run_labeler_targets_only_a_current_open_pr(
+    tmp_path: Path, case: str, expected: str
+) -> None:
+    """Run the real resolver with no event PR numbers and a mocked GitHub API."""
+    workflow = (ROOT / ".github/workflows/labeler.yaml").read_text()
+    step = workflow.split("        run: |\n", 1)[1].split("\n\n      # No checkout", 1)[0]
+    script = "\n".join(line.removeprefix("          ") for line in step.splitlines())
+    head_sha = "a" * 40
+    event: dict[str, Any] = {
+        "workflow_run": {
+            "event": "pull_request",
+            "head_branch": "feature/test",
+            "head_sha": head_sha,
+            "head_repository": None if case == "missing-repo" else {
+                "id": 25, "owner": {"login": "fork-owner"}
+            },
+            "pull_requests": [],
+        },
+    }
+    head = {
+        "ref": "feature/test",
+        "sha": "b" * 40 if case == "stale" else head_sha,
+        "repo": {"id": 25},
+    }
+    pr = {
+        "number": 17,
+        "state": "closed" if case == "closed" else "open",
+        "base": {"ref": "other" if case == "wrong-base" else "main"},
+        "head": head,
+    }
+    # The first page has the same branch and commit in an unrelated repository.
+    pages = [[{**pr, "number": 18, "head": {**head, "repo": {"id": 24}}}], [pr]]
+    if case == "ambiguous":
+        pages[1].append({**pr, "number": 19})
+    event_path = tmp_path / "event.json"
+    event_path.write_text(json.dumps(event))
+    output = tmp_path / "output"
+    output.touch()
+    gh = tmp_path / "gh"
+    gh.write_text(
+        '#!/bin/sh\n'
+        '[ "$*" = "api --method GET --paginate repos/base-owner/base-repo/pulls '
+        '-f state=open -f base=main -f head=fork-owner:feature/test -F per_page=100" ] || exit 2\n'
+        '[ "$CASE" != api-error ] || exit 1\n'
+        'printf "%s\\n" "$PAGES"\n'
+    )
+    gh.chmod(0o700)
+    result = subprocess.run(
+        ["bash", "-c", script],
+        env={
+            **os.environ,
+            "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+            "BASE_BRANCH": "main",
+            "GITHUB_REPOSITORY": "base-owner/base-repo",
+            "GITHUB_EVENT_PATH": str(event_path),
+            "GITHUB_OUTPUT": str(output),
+            "CASE": case,
+            "PAGES": "\n".join(map(json.dumps, pages)),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == (1 if case == "api-error" else 0), result.stderr
+    assert output.read_text() == expected

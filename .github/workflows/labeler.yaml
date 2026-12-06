@@ -1,15 +1,55 @@
 name: Label pull requests
+
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
-permissions:
-  contents: read
-  pull-requests: write
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
 jobs:
   label:
+    if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
-      # No checkout or execution of PR code. Configuration is read from the base branch.
+      - name: Find the open PR for this CI run
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          # workflow_run.pull_requests can be empty, especially for forks.
+          owner=$(jq -r '.workflow_run.head_repository.owner.login // empty' "$GITHUB_EVENT_PATH")
+          repo_id=$(jq -r '.workflow_run.head_repository.id // empty' "$GITHUB_EVENT_PATH")
+          branch=$(jq -r '.workflow_run.head_branch // empty' "$GITHUB_EVENT_PATH")
+          sha=$(jq -r '.workflow_run.head_sha // empty' "$GITHUB_EVENT_PATH")
+          if [[ -z "$owner" || -z "$repo_id" || -z "$branch" || -z "$sha" || -z "$BASE_BRANCH" ]]; then
+            echo 'Missing PR head or base metadata; no labels applied.'
+            exit 0
+          fi
+
+          number=$(gh api --method GET --paginate "repos/$GITHUB_REPOSITORY/pulls" \
+            -f state=open -f base="$BASE_BRANCH" -f head="$owner:$branch" -F per_page=100 |
+            jq -rs --argjson repo_id "$repo_id" --arg branch "$branch" --arg sha "$sha" --arg base "$BASE_BRANCH" '
+              [.[][] | select(.state == "open" and .base.ref == $base and
+                .head.repo.id == $repo_id and .head.ref == $branch and .head.sha == $sha) | .number]
+              | if length == 1 then .[0] else empty end
+            ')
+          if [[ "$number" =~ ^[1-9][0-9]*$ ]]; then
+            printf 'number=%s\n' "$number" >> "$GITHUB_OUTPUT"
+          else
+            echo 'No unique open PR matches this CI run and head commit; no labels applied.'
+          fi
+
+      # No checkout, artifacts or caches from CI. The action reads rules at
+      # this workflow's default-branch SHA and uses GitHub's changed-file list.
       - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        if: steps.pr.outputs.number != ''
         with:
+          pr-number: ${{ steps.pr.outputs.number }}
           sync-labels: false
