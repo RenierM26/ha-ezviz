@@ -2,10 +2,13 @@
 
 import asyncio
 import logging
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_TYPE
 
+from .const import ATTR_TYPE_LOCAL_DEVICE
 from .workers import create_critical_task, create_executor_task
 
 if TYPE_CHECKING:
@@ -135,3 +138,12 @@ class RuntimeCleanup:
 
 
 type EzvizConfigEntry = ConfigEntry[RuntimeCleanup]
+
+
+def is_local_device_entry(entry: object) -> bool:
+    """Cloud-free local-device entries have no coordinator, images or push."""
+    data = getattr(entry, "data", None)
+    return (
+        isinstance(data, dict | MappingProxyType)
+        and data.get(CONF_TYPE) == ATTR_TYPE_LOCAL_DEVICE
+    )

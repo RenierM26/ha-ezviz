@@ -24,6 +24,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .channels import registered_lens_serials, reported_lens_channels
 from .const import DOMAIN
+from .runtime import is_local_device_entry
 from .views import async_generate_image_proxy_url
 
 DEFAULT_LIMIT = 50
@@ -200,7 +201,12 @@ class EzvizMediaSource(MediaSource):
             assert parsed.serial is not None
             entry = self.hass.config_entries.async_get_entry(parsed.entry_id)
             runtime = getattr(entry, "runtime_data", None)
-            if entry is None or entry.domain != DOMAIN or runtime is None:
+            if (
+                entry is None
+                or entry.domain != DOMAIN
+                or runtime is None
+                or is_local_device_entry(entry)
+            ):
                 raise Unresolvable("EZVIZ image is unavailable; browse again")
             coordinator = runtime.coordinator
             expected = (
@@ -245,8 +251,8 @@ class EzvizMediaSource(MediaSource):
         # Enumerate loaded config entries for this domain and list cameras
         for config_entry in self.hass.config_entries.async_loaded_entries(DOMAIN):
             data = getattr(config_entry, "runtime_data", None)
-            if not data:
-                continue
+            if not data or is_local_device_entry(config_entry):
+                continue  # local devices have no cameras or alarm images
 
             # Per-camera entries from coordinator data
             coordinator = data.coordinator
@@ -325,6 +331,7 @@ class EzvizMediaSource(MediaSource):
             entry is None
             or entry.domain != DOMAIN
             or data is None
+            or is_local_device_entry(entry)
             or data.coordinator.shutting_down
         ):
             return BrowseMediaSource(
@@ -437,7 +444,11 @@ class EzvizMediaSource(MediaSource):
 
         entry = self.hass.config_entries.async_get_entry(entry_id)
         runtime = getattr(entry, "runtime_data", None)
-        if runtime is None or cam_serial not in runtime.coordinator.data:
+        if (
+            runtime is None
+            or is_local_device_entry(entry)
+            or cam_serial not in runtime.coordinator.data
+        ):
             return None
         if channel_key is not None:
             channel = alarm_camera_channel(runtime.coordinator.data[cam_serial], alarm)

@@ -12,6 +12,10 @@ MANUFACTURER: Final = "EZVIZ"
 ATTR_TYPE_CLOUD: Final = "EZVIZ_CLOUD_ACCOUNT"
 ATTR_TYPE_CAMERA: Final = "CAMERA_ACCOUNT"
 ATTR_SERIAL: Final = "serial"
+# Cloud-free device served by the integration's own LBS/DAS (see local_device.py).
+ATTR_TYPE_LOCAL_DEVICE: Final = "EZVIZ_LOCAL_DEVICE"
+CONF_VERIFICATION_CODE: Final = "verification_code"
+CONF_LOCAL_SERVER_ADDRESS: Final = "local_server_address"
 
 # ---------------------------
 # Config flow / data keys

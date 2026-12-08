@@ -30,12 +30,13 @@ from homeassistant.components.switch import (
     SwitchEntity,
     SwitchEntityDescription,
 )
-from homeassistant.const import EntityCategory
+from homeassistant.const import CONF_TYPE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .const import ATTR_TYPE_LOCAL_DEVICE
 from .coordinator import EzvizDataUpdateCoordinator, LocalRtspCoordinator
 from .credentials import camera_options
 from .entity import (
@@ -48,6 +49,7 @@ from .errors import request_error
 from .intercom import prepare_chime
 from .inventory import async_add_inventory_entities, async_set_power
 from .local import CONF_LOCAL_CONTROL_AUTH, LocalControlAuth, local_controls_eligible
+from .local_device import async_setup_local_switches
 from .migration import migrate_unique_ids_with_coordinator
 from .runtime import EzvizConfigEntry
 from .setting_writes import SettingCommand
@@ -637,6 +639,9 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up EZVIZ switches based on a config entry."""
+    if entry.data.get(CONF_TYPE) == ATTR_TYPE_LOCAL_DEVICE:
+        await async_setup_local_switches(hass, entry, async_add_entities)
+        return
     coordinator: EzvizDataUpdateCoordinator = entry.runtime_data.coordinator
     for kind in ("camera", "monitor"):
         async_add_inventory_entities(

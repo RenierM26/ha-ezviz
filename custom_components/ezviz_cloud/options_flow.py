@@ -18,6 +18,7 @@ from homeassistant.const import (
     CONF_IP_ADDRESS,
     CONF_PASSWORD,
     CONF_TIMEOUT,
+    CONF_TYPE,
     CONF_USERNAME,
 )
 from homeassistant.core import callback
@@ -34,6 +35,7 @@ from .camera_flow import (
 from .channel_flow import async_edit_stream, async_select_stream
 from .const import (
     ATTR_SERIAL,
+    ATTR_TYPE_LOCAL_DEVICE,
     CLOUD_STREAM_INDEXES,
     CONF_CAM_ENC_2FA_CODE,
     CONF_CAM_VERIFICATION_2FA_CODE,
@@ -85,6 +87,9 @@ class EzvizOptionsFlowHandler(OptionsFlowWithReload):
 
     async def async_step_init(self, user_input: Any | None = None) -> ConfigFlowResult:
         """Entry menu (bootstrap coordinator)."""
+        if self.config_entry.data.get(CONF_TYPE) == ATTR_TYPE_LOCAL_DEVICE:
+            # Hidden in the UI, but the flow API can still be called directly.
+            return self.async_abort(reason="local_device_no_options")
         return self.async_show_menu(
             step_id="init", menu_options=["cloud", "camera_select"]
         )

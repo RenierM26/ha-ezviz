@@ -20,6 +20,7 @@ from pyezvizapi.exceptions import (
 from homeassistant import config_entries
 from homeassistant.config_entries import HANDLERS, ConfigFlowResult
 from homeassistant.const import (
+    CONF_NAME,
     CONF_PASSWORD,
     CONF_TIMEOUT,
     CONF_TYPE,
@@ -31,7 +32,9 @@ from homeassistant.data_entry_flow import FlowResultType, UnknownFlow
 from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig
 
 from .const import (
+    ATTR_SERIAL,
     ATTR_TYPE_CLOUD,
+    ATTR_TYPE_LOCAL_DEVICE,
     CONF_AUTH_REF,
     CONF_REGION,
     CONFIG_ENTRY_MINOR_VERSION,
@@ -44,6 +47,7 @@ from .const import (
     REGION_URLS,
 )
 from .flow_validation import resolve_api_host, validate_timeout
+from .local_device_flow import local_device_entry, local_device_schema
 from .options_flow import EzvizOptionsFlowHandler
 from .runtime import EzvizConfigEntry
 from .tokens import (
@@ -115,6 +119,7 @@ class EzvizConfigFlow(config_entries.ConfigFlow):
     _verification_step: str
     _verification_channels: tuple[int, ...] = ()
     _verification_channel: int | None = None
+    _cloud_form_requested: bool = False
 
     @staticmethod
     @callback
@@ -125,6 +130,13 @@ class EzvizConfigFlow(config_entries.ConfigFlow):
         """Get the options flow handler."""
         return EzvizOptionsFlowHandler(config_entry)
 
+    @classmethod
+    @callback
+    @override
+    def async_supports_options_flow(cls, config_entry: EzvizConfigEntry) -> bool:
+        """Only cloud accounts have options; local devices have none."""
+        return config_entry.data.get(CONF_TYPE) != ATTR_TYPE_LOCAL_DEVICE
+
     # --------------------------
     # Initial user setup (with MFA)
     # --------------------------
@@ -133,7 +145,11 @@ class EzvizConfigFlow(config_entries.ConfigFlow):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Create a single cloud account entry."""
+        """Choose the entry type, then create a single cloud account entry."""
+        if user_input is None and not self._cloud_form_requested:
+            return self.async_show_menu(
+                step_id="user", menu_options=["cloud_account", "local_device"]
+            )
         errors: dict[str, str] = {}
 
         if user_input is not None:
@@ -214,6 +230,33 @@ class EzvizConfigFlow(config_entries.ConfigFlow):
             }
         )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+
+    async def async_step_cloud_account(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the unchanged cloud sign-in form (submitted to the user step)."""
+        self._cloud_form_requested = True
+        return await self.async_step_user()
+
+    async def async_step_local_device(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Add a device served by the integration's own LBS/DAS (no cloud)."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            data, errors = local_device_entry(user_input)
+            if data is not None:
+                await self.async_set_unique_id(f"local:{data[ATTR_SERIAL]}")
+                self._abort_if_unique_id_configured()
+                title = user_input.get(CONF_NAME) or f"EZVIZ {data[ATTR_SERIAL]}"
+                return self.async_create_entry(title=title, data=data)
+        return self.async_show_form(
+            step_id="local_device",
+            data_schema=self.add_suggested_values_to_schema(
+                await local_device_schema(self.hass), user_input or {}
+            ),
+            errors=errors,
+        )
 
     async def async_step_user_mfa_confirm(
         self, user_input: dict[str, Any] | None = None
@@ -617,6 +660,8 @@ class EzvizConfigFlow(config_entries.ConfigFlow):
         """Promote the staged login after HA allocates the entry."""
         entry = result["result"]
         assert entry is not None
+        if entry.data.get(CONF_TYPE) == ATTR_TYPE_LOCAL_DEVICE:
+            return result
         # async_add performs setup before this hook. Ensure promotion also happened
         # when setup was skipped/disabled, without exposing a token in entry data.
         try:

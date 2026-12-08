@@ -5,7 +5,8 @@
             "ezviz_cloud_account_missing": "Ezviz cloud account missing. Please reconfigure Ezviz cloud account",
             "no_cameras": "No cameras were found for this account.",
             "reauth_successful": "Re-authentication was successful",
-            "unknown": "Unexpected error"
+            "unknown": "Unexpected error",
+            "already_configured": "Device is already configured"
         },
         "error": {
             "verification_in_app": "EZVIZ requires verification in its app. Complete the account security or image check there, then restart this Home Assistant flow. If you already received a verification code, you can try it here.",
@@ -27,7 +28,10 @@
             "invalid_url": "Custom API host is invalid. Enter a hostname without https:// or trailing slash.",
             "mfa_required": "Multi-factor authentication required, please enter the code",
             "unknown": "Unexpected error",
-            "verification_required": "Verification code required or invalid. Please try again."
+            "verification_required": "Verification code required or invalid. Please try again.",
+            "invalid_serial": "Enter the serial number from the label (letters and digits only).",
+            "invalid_verification_code": "The verification code has 6 letters or digits.",
+            "invalid_server_address": "Enter an IPv4 address of this Home Assistant host."
         },
         "step": {
             "mfa_delivery": {
@@ -64,7 +68,11 @@
                     "username": "Username"
                 },
                 "description": "Sign in to your EZVIZ Cloud account and choose the API region. If you select Custom, enter the url (without https://).",
-                "title": "Connect EZVIZ Cloud"
+                "title": "Connect EZVIZ Cloud",
+                "menu_options": {
+                    "cloud_account": "EZVIZ Cloud account",
+                    "local_device": "Local device without cloud (smart plug)"
+                }
             },
             "user_mfa_confirm": {
                 "data": {
@@ -73,6 +81,16 @@
                 },
                 "description": "Enter the verification code from EZVIZ. If offered, choose or change the delivery method instead.",
                 "title": "Two-factor verification required"
+            },
+            "local_device": {
+                "title": "Add a local EZVIZ device (no cloud)",
+                "description": "Home Assistant answers the device's cloud connection itself, so the device works without internet. Enter the serial number and the 6-character verification code from the device label. Then redirect the device's LBS host (for example litedev.eu.ezvizlife.com, TCP 8666) to the address below on your router (DNS override or NAT); see the documentation. Currently supports smart plugs such as the CS-T30.",
+                "data": {
+                    "serial": "Serial number (e.g. Q12345678)",
+                    "verification_code": "Verification code",
+                    "local_server_address": "Home Assistant address reachable by the device",
+                    "name": "Name"
+                }
             }
         }
     },
@@ -514,6 +532,9 @@
             },
             "intercom_pir_enable": {
                 "name": "Motion chime"
+            },
+            "local_status_led": {
+                "name": "Status LED"
             }
         },
         "text": {
@@ -582,7 +603,7 @@
             "message": "The saved EZVIZ login does not match this installation identity. Reauthenticate to create a fresh login."
         },
         "request_forbidden": {
-            "message": "{operation} failed: EZVIZ denied permission ({detail}). For a shared device, ask the owner to review Account \u2192 Family & Guests and test the same action in the EZVIZ app with this account. Some devices or shared accounts may not support this operation."
+            "message": "{operation} failed: EZVIZ denied permission ({detail}). For a shared device, ask the owner to review Account → Family & Guests and test the same action in the EZVIZ app with this account. Some devices or shared accounts may not support this operation."
         },
         "request_timeout": {
             "message": "{operation} failed: the EZVIZ request timed out ({detail}). This may be temporary; a timeout alone does not require a restart or reauthentication."
@@ -622,6 +643,12 @@
         },
         "channel_setting_shared": {
             "message": "This setting is shared by the physical camera. Use its original camera entity rather than a lens entity."
+        },
+        "local_device_offline": {
+            "message": "The device is not connected to the local server."
+        },
+        "local_command_failed": {
+            "message": "The device did not confirm the command."
         }
     },
     "issues": {
@@ -693,6 +720,7 @@
     "options": {
         "abort": {
             "integration_unavailable": "Load the EZVIZ integration before editing camera settings. Cloud options remain available.",
+      "local_device_no_options": "Local devices have no options. To change the serial, verification code or server address, remove and re-add the device.",
             "no_camera_channels": "No unambiguous multi-lens video channels are currently reported. Refresh the camera inventory before configuring lens streams."
         },
         "error": {
@@ -724,9 +752,9 @@
             },
             "camera_edit": {
                 "data": {
-                    "enc_key": "Encryption key (newer cams) or leave \u201cfetch_my_key\u201d",
+                    "enc_key": "Encryption key (newer cams) or leave “fetch_my_key”",
                     "ephemeral_test_rtsp": "Test RTSP connection",
-                    "password": "Verification code (older cams) or leave \u201cfetch_my_key\u201d",
+                    "password": "Verification code (older cams) or leave “fetch_my_key”",
                     "rtsp_uses_verification_code": "RTSP playback credential",
                     "username": "Username",
                     "local_control_auth": "Local LAN control (HCNetSDK)"
@@ -832,15 +860,15 @@
         "local_control_auth": {
             "options": {
                 "disabled": "Disabled",
-                "verification_code": "Enabled \u2014 verification/sticker code (legacy cameras)",
-                "encryption_key": "Enabled \u2014 encryption key (modern cameras)"
+                "verification_code": "Enabled — verification/sticker code (legacy cameras)",
+                "encryption_key": "Enabled — encryption key (modern cameras)"
             }
         },
         "live_stream_source": {
             "options": {
                 "rtsp": "Local RTSP (default)",
-                "cloud_main": "EZVIZ cloud \u2014 Full HD",
-                "cloud_standard": "EZVIZ cloud \u2014 Standard"
+                "cloud_main": "EZVIZ cloud — Full HD",
+                "cloud_standard": "EZVIZ cloud — Standard"
             }
         },
         "rtsp_playback_auth": {
@@ -867,7 +895,7 @@
             "name": "Wake camera"
         },
         "ptz_control_coordinates": {
-            "description": "Point a supported PTZ camera at normalized image coordinates (0\u20131), not pan/tilt angles. No stream is started. The device must advertise point/direct PTZ support.",
+            "description": "Point a supported PTZ camera at normalized image coordinates (0–1), not pan/tilt angles. No stream is started. The device must advertise point/direct PTZ support.",
             "fields": {
                 "x_axis": {
                     "description": "0 is the left edge; 1 is the right edge of the image.",
