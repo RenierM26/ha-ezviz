@@ -178,9 +178,34 @@ async def async_setup_local_entry(
         if device.model != model or device.sw_version != firmware:
             registry.async_update_device(device.id, model=model, sw_version=firmware)
 
-    entry.async_on_unload(hub.async_listen(serial, update_device_registry))
-    await hass.config_entries.async_forward_entry_setups(entry, LOCAL_PLATFORMS)
+    remove_listener = hub.async_listen(serial, update_device_registry)
+    entry.async_on_unload(remove_listener)
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, LOCAL_PLATFORMS)
+    except BaseException:
+        # A failed setup is not unloaded: undo the registration here so the
+        # device and the listening ports are not left behind.
+        remove_listener()
+        await _async_release(hass, hub, entry.entry_id, serial)
+        raise
     return True
+
+
+async def _async_release(
+    hass: HomeAssistant, hub: LocalServerHub, entry_id: str, serial: str
+) -> None:
+    """Stop serving one entry's device; close the hub with the last entry."""
+    hub.server.remove_device(serial)
+    hub.entries.discard(entry_id)
+    if hub.entries:
+        return
+    domain_data = hass.data.get(DOMAIN, {})  # pylint: disable=home-assistant-use-runtime-data
+    if domain_data.get(_HUB_KEY) is hub:
+        domain_data.pop(_HUB_KEY)
+    if hub.remove_stop_listener is not None:
+        hub.remove_stop_listener()
+        hub.remove_stop_listener = None
+    await hub.server.stop()
 
 
 async def async_unload_local_entry(
@@ -191,16 +216,7 @@ async def async_unload_local_entry(
     if not unload_ok:
         return False
     runtime = entry.runtime_data
-    runtime.hub.server.remove_device(runtime.serial)
-    runtime.hub.entries.discard(entry.entry_id)
-    if not runtime.hub.entries:
-        domain_data = hass.data.get(DOMAIN, {})  # pylint: disable=home-assistant-use-runtime-data
-        if domain_data.get(_HUB_KEY) is runtime.hub:
-            domain_data.pop(_HUB_KEY)
-        if runtime.hub.remove_stop_listener is not None:
-            runtime.hub.remove_stop_listener()
-            runtime.hub.remove_stop_listener = None
-        await runtime.hub.server.stop()
+    await _async_release(hass, runtime.hub, entry.entry_id, runtime.serial)
     return True
 
 

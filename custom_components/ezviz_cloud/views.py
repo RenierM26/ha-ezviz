@@ -24,7 +24,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .const import CONF_ENC_KEY, DOMAIN, OPTIONS_KEY_CAMERAS
 from .image import _has_residual_encryption
-from .runtime import EzvizConfigEntry
+from .runtime import EzvizConfigEntry, is_local_device_entry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -130,7 +130,11 @@ class ImageProxyView(HomeAssistantView):
             )
 
         runtime = getattr(entry, "runtime_data", None)
-        coordinator = runtime.coordinator if runtime is not None else None
+        coordinator = (
+            runtime.coordinator
+            if runtime is not None and not is_local_device_entry(entry)
+            else None
+        )
         if coordinator is None or coordinator.shutting_down:
             return web.Response(
                 text="EZVIZ integration is unavailable",

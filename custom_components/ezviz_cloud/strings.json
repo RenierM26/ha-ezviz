@@ -210,6 +210,7 @@
     },
     "abort": {
       "integration_unavailable": "Load the EZVIZ integration before editing camera settings. Cloud options remain available.",
+      "local_device_no_options": "Local devices have no options. To change the serial, verification code or server address, remove and re-add the device.",
       "no_camera_channels": "No unambiguous multi-lens video channels are currently reported. Refresh the camera inventory before configuring lens streams."
     },
     "create_entry": {

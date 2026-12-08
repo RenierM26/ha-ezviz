@@ -4,20 +4,27 @@ import asyncio
 import json
 import socket
 import struct
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from pyezvizapi.push.longlink import codec as client
 import pytest
 
 import custom_components
-from custom_components.ezviz_cloud import config_flow as flow, diagnostics, local_device
+from custom_components.ezviz_cloud import (
+    config_flow as flow,
+    diagnostics,
+    local_device,
+    media_source,
+    views,
+)
 from custom_components.ezviz_cloud.const import (
     ATTR_TYPE_CLOUD,
     ATTR_TYPE_LOCAL_DEVICE,
     DOMAIN,
 )
 from homeassistant import loader
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
@@ -363,3 +370,58 @@ async def _check_diagnostics(hass, entry) -> None:
     entry.runtime_data.state.last_seen = None
     no_contact = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
     assert no_contact["devices"][0]["last_seen_age_seconds"] is None
+
+
+# ------------------------------------------------- cloud-only code paths skip us
+
+
+async def test_media_source_and_image_view_skip_local_entries(hass):
+    """A loaded local entry has no coordinator: media browsing must ignore it."""
+    entry = _local_entry(hass)
+    entry.runtime_data = local_device.LocalDeviceRuntime(AsyncMock(), SERIAL)
+    entry._async_set_state(hass, ConfigEntryState.LOADED, None)
+    source = media_source.EzvizMediaSource(hass)
+
+    root = await source.async_browse_media(SimpleNamespace(identifier=""))
+    assert root.children == []
+    camera = await source.async_browse_media(
+        SimpleNamespace(identifier=f"CAM|{entry.entry_id}|{SERIAL}|10")
+    )
+    assert camera.children == []
+    image = media_source._b64e("https://images.example.invalid/a.jpg")
+    with pytest.raises(media_source.Unresolvable):
+        await source.async_resolve_media(
+            SimpleNamespace(identifier=f"EIMG|{entry.entry_id}|{SERIAL}|{image}")
+        )
+    response = await views.ImageProxyView(hass).get(AsyncMock(), entry.entry_id, SERIAL, image)
+    assert response.status == 503
+
+
+async def test_local_entry_options_flow_aborts(hass):
+    """Hidden in the UI, but a direct options-flow call must not reach cloud code."""
+    entry = _local_entry(hass)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "local_device_no_options"
+
+
+@pytest.mark.parametrize("error", [RuntimeError("platform"), asyncio.CancelledError()])
+async def test_failed_platform_setup_releases_device_and_ports(hass, ports, monkeypatch, error):
+    monkeypatch.setattr(
+        hass.config_entries, "async_forward_entry_setups", AsyncMock(side_effect=error)
+    )
+    entry = _local_entry(hass)
+    from custom_components import ezviz_cloud  # noqa: PLC0415 - patched attributes above
+
+    with pytest.raises(type(error)):
+        await ezviz_cloud.async_setup_entry(hass, entry)
+    hub = entry.runtime_data.hub
+    assert local_device._HUB_KEY not in hass.data[DOMAIN]
+    assert hub.entries == set()
+    assert SERIAL not in hub.server.subserials
+    assert hub.listeners.get(SERIAL, set()) == set()
+    assert hub.remove_stop_listener is None
+    for port in ports:  # listeners released, a retry can bind again
+        with socket.socket() as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("127.0.0.1", port))
