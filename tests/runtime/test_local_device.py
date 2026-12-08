@@ -10,7 +10,7 @@ from pyezvizapi.push.longlink import codec as client
 import pytest
 
 import custom_components
-from custom_components.ezviz_cloud import config_flow as flow, local_device
+from custom_components.ezviz_cloud import config_flow as flow, diagnostics, local_device
 from custom_components.ezviz_cloud.const import (
     ATTR_TYPE_CLOUD,
     ATTR_TYPE_LOCAL_DEVICE,
@@ -20,6 +20,7 @@ from homeassistant import loader
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 
 SERIAL = "Z00000001"
 CODE = "ABCDEF"
@@ -320,6 +321,7 @@ async def test_local_entry_serves_plug_and_switches_relay(hass, ports, monkeypat
         await relay.async_turn_on()
         assert plug.relay is True
         assert entry.runtime_data.state.info["DevType"] == "CS-T30-10A-EU"
+        await _check_diagnostics(hass, entry)
     finally:
         await plug.stop()
     await _until(lambda: not relay.available)
@@ -329,3 +331,35 @@ async def test_local_entry_serves_plug_and_switches_relay(hass, ports, monkeypat
     with socket.socket() as sock:  # listeners released
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("127.0.0.1", ports[0]))
+
+
+async def _check_diagnostics(hass, entry) -> None:
+    """Local entries export link state only, never serial, code or addresses."""
+    registry = dr.async_get(hass)
+    own = registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, f"local:{SERIAL}")}
+    )
+    other = registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "local:OTHER")}
+    )
+    result = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    assert result["runtime_available"] is True
+    assert result["local_server"]["lbs_port"] == local_device.LOCAL_LBS_PORT
+    (record,) = result["devices"]
+    assert record["device"] == "device_1"
+    assert record["kind"] == "local_device"
+    assert record["connected"] is True
+    assert record["details"] == {"model": "CS-T30-10A-EU", "firmware": "V1.0.1"}
+    assert record["switches"] == {"3": True, "14": True}
+    assert record["wifi_signal"] is None
+    assert record["last_seen_age_seconds"] >= 0
+    exported = json.dumps(result)
+    for private in (SERIAL, CODE, "127.0.0.1", "local_server_address"):
+        assert private not in exported
+    own_result = await diagnostics.async_get_device_diagnostics(hass, entry, own)
+    assert [item["kind"] for item in own_result["devices"]] == ["local_device"]
+    other_result = await diagnostics.async_get_device_diagnostics(hass, entry, other)
+    assert other_result["devices"] == []
+    entry.runtime_data.state.last_seen = None
+    no_contact = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    assert no_contact["devices"][0]["last_seen_age_seconds"] is None

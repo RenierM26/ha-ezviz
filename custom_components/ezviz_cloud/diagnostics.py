@@ -6,12 +6,14 @@ from datetime import datetime
 import math
 from typing import Any
 
+from homeassistant.const import CONF_TYPE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .availability import device_available
 from .const import (
+    ATTR_TYPE_LOCAL_DEVICE,
     CONF_ENC_KEY,
     CONF_RTSP_USES_VERIFICATION_CODE,
     DEFAULT_TIMEOUT,
@@ -135,6 +137,49 @@ def _device_record(
     }
 
 
+def _local_diagnostics(
+    hass: HomeAssistant,
+    entry: EzvizConfigEntry,
+    runtime: Any,
+    device: dr.AnyDeviceEntry | None,
+    result: dict[str, Any],
+) -> dict[str, Any]:
+    """Cloud-free device: live link state only; no serial, code, IP, SSID or MAC."""
+    state = runtime.state
+    server = runtime.hub.server
+    result["local_server"] = {"lbs_port": server.lbs_port, "das_port": server.das_port}
+    identifier = (DOMAIN, f"local:{runtime.serial}")
+    if device is not None and identifier not in device.identifiers:
+        return result
+    entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    last_seen = state.last_seen
+    result["devices"].append(
+        {
+            "device": "device_1",
+            "kind": "local_device",
+            "connected": state.connected,
+            "details": {
+                "model": _scalar(state.info.get("DevType")),
+                "firmware": _scalar(state.info.get("FirmwareVersion")),
+            },
+            "switches": {
+                str(kind): enabled for kind, enabled in sorted(state.switches.items())
+            },
+            "wifi_signal": _scalar(state.network.get("Signal")),
+            "last_seen_age_seconds": round(
+                max(0, dt_util.utcnow().timestamp() - last_seen), 3
+            )
+            if isinstance(last_seen, (int, float))
+            else None,
+            "entities": {
+                "enabled": sum(entity.disabled_by is None for entity in entities),
+                "disabled": sum(entity.disabled_by is not None for entity in entities),
+            },
+        }
+    )
+    return result
+
+
 async def _async_diagnostics(
     hass: HomeAssistant,
     entry: EzvizConfigEntry,
@@ -154,6 +199,8 @@ async def _async_diagnostics(
     }
     if runtime is None:
         return result
+    if entry.data.get(CONF_TYPE) == ATTR_TYPE_LOCAL_DEVICE:
+        return _local_diagnostics(hass, entry, runtime, device, result)
     coordinator = runtime.coordinator
     snapshot = coordinator.inventory_snapshot
     now = dt_util.utcnow()
