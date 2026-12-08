@@ -170,7 +170,9 @@ async def async_setup_local_entry(
         if not info:
             return
         registry = dr.async_get(hass)
-        device = registry.async_get_device(identifiers={_identifier(serial)})
+        device = registry.async_get_device_by_identifier(
+            _identifier(serial), entry.entry_id
+        )
         if device is None:
             return
         model = info.get("DevType")

@@ -316,10 +316,22 @@ async def test_local_entry_serves_plug_and_switches_relay(hass, ports, monkeypat
     with pytest.raises(HomeAssistantError):
         await relay.async_turn_off()
 
+    registry = dr.async_get(hass)
+    device = registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, f"local:{SERIAL}")}
+    )
+    # Deprecated in HA 2026.12: identifiers are no longer unique across entries.
+    monkeypatch.setattr(
+        dr.DeviceRegistry,
+        "async_get_device",
+        lambda *_a, **_k: pytest.fail("use async_get_device_by_identifier"),
+    )
     plug = Plug(ports[0])
     try:
         await plug.start()
         await _until(lambda: relay.available)
+        device = registry.async_get(device.id)
+        assert (device.model, device.sw_version) == ("CS-T30-10A-EU", "V1.0.1")
         assert relay.is_on is True
         assert led.is_on is True
         await relay.async_turn_off()
