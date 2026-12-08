@@ -69,6 +69,8 @@ of the shared 30-second cloud poll; this is not a local-only integration.
   formats. Encrypted cameras need a saved camera encryption key. Keep HA camera
   stream preloading off for on-demand playback, especially on battery devices.
   There is no automatic fallback between local, cloud, or quality levels.
+- Optional [local devices without the cloud](docs/local-devices.md): smart plugs
+  such as the CS-T30 are served by Home Assistant itself, with no account.
 - Opt-in [local RTSP service control](docs/local-rtsp.md) reads and changes the
   service configuration over TCP 8000 on supported non-battery cameras. A shared
   Camera settings dropdown selects the existing sticker code or encryption key

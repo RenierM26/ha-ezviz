@@ -34,6 +34,7 @@ from homeassistant.helpers.typing import ConfigType
 from .const import (
     ATTR_TYPE_CAMERA,
     ATTR_TYPE_CLOUD,
+    ATTR_TYPE_LOCAL_DEVICE,
     CONF_ENC_KEY,
     CONF_RTSP_STREAM_PATH,
     CONF_RTSP_USES_VERIFICATION_CODE,
@@ -149,6 +150,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: EzvizConfigEntry) -> boo
     """Set up EZVIZ Cloud from a config entry."""
     hass.data.setdefault(DOMAIN, {})  # pylint: disable=home-assistant-use-runtime-data
 
+    # Cloud-free devices have their own lifecycle and never touch cloud state.
+    if entry.data.get(CONF_TYPE) == ATTR_TYPE_LOCAL_DEVICE:
+        from .local_device import async_setup_local_entry  # noqa: PLC0415
+
+        return await async_setup_local_entry(hass, entry)
+
     # Only handle cloud entries here
     if entry.data.get(CONF_TYPE) != ATTR_TYPE_CLOUD:
         return True
@@ -242,6 +249,10 @@ def _ensure_setup_running(coordinator: EzvizDataUpdateCoordinator) -> None:
 # pylint: disable-next=home-assistant-return-type
 async def async_unload_entry(hass: HomeAssistant, entry: EzvizConfigEntry) -> bool:
     """Unload platforms; on success stop owned workers before closing HTTP."""
+    if getattr(entry, "data", {}).get(CONF_TYPE) == ATTR_TYPE_LOCAL_DEVICE:
+        from .local_device import async_unload_local_entry  # noqa: PLC0415
+
+        return await async_unload_local_entry(hass, entry)
 
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 

@@ -20,6 +20,10 @@
           "region": "Region",
           "url": "[%key:common::config_flow::data::url%]",
           "timeout": "Timeout (seconds)"
+        },
+        "menu_options": {
+          "cloud_account": "EZVIZ Cloud account",
+          "local_device": "Local device without cloud (smart plug)"
         }
       },
       "user_mfa_confirm": {
@@ -45,6 +49,16 @@
           "sms_code": "Verification code",
           "change_delivery": "Choose or change delivery method"
         }
+      },
+      "local_device": {
+        "title": "Add a local EZVIZ device (no cloud)",
+        "description": "Home Assistant answers the device's cloud connection itself, so the device works without internet. Enter the serial number and the 6-character verification code from the device label. Then redirect the device's LBS host (for example litedev.eu.ezvizlife.com, TCP 8666) to the address below on your router (DNS override or NAT); see the documentation. Currently supports smart plugs such as the CS-T30.",
+        "data": {
+          "serial": "Serial number (e.g. Q12345678)",
+          "verification_code": "Verification code",
+          "local_server_address": "Home Assistant address reachable by the device",
+          "name": "[%key:common::config_flow::data::name%]"
+        }
       }
     },
     "error": {
@@ -67,14 +81,18 @@
       "verification_required": "Verification code required or invalid. Please try again.",
       "unknown": "[%key:common::config_flow::error::unknown%]",
       "invalid_timeout": "Timeout must be a whole number between 1 and 300 seconds.",
-      "cannot_save_credentials": "The login could not be saved safely. Check storage and try again."
+      "cannot_save_credentials": "The login could not be saved safely. Check storage and try again.",
+      "invalid_serial": "Enter the serial number from the label (letters and digits only).",
+      "invalid_verification_code": "The verification code has 6 letters or digits.",
+      "invalid_server_address": "Enter an IPv4 address of this Home Assistant host."
     },
     "abort": {
       "already_configured_account": "[%key:common::config_flow::abort::already_configured_account%]",
       "reauth_successful": "[%key:common::config_flow::abort::reauth_successful%]",
       "ezviz_cloud_account_missing": "Ezviz cloud account missing. Please reconfigure Ezviz cloud account",
       "no_cameras": "No cameras were found for this account.",
-      "unknown": "[%key:common::config_flow::error::unknown%]"
+      "unknown": "[%key:common::config_flow::error::unknown%]",
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
     }
   },
   "options": {
@@ -113,8 +131,8 @@
         "description": "Editing camera {serial} at {ip_address}. Local LAN control (HCNetSDK, TCP 8000) uses the explicitly selected existing credential and is always tested when enabled. RTSP playback authentication is separate. Failed LAN validation returns here with your selections and resolved fields retained; no other credential is tried. Test RTSP connection is optional. If requested and validated LAN status explicitly reports RTSP off, the next screen offers to enable it. No service is changed without confirmation.",
         "data": {
           "username": "[%key:common::config_flow::data::username%]",
-          "password": "Verification code (older cams) or leave \u201cfetch_my_key\u201d",
-          "enc_key": "Encryption key (newer cams) or leave \u201cfetch_my_key\u201d",
+          "password": "Verification code (older cams) or leave “fetch_my_key”",
+          "enc_key": "Encryption key (newer cams) or leave “fetch_my_key”",
           "rtsp_uses_verification_code": "RTSP playback credential",
           "ephemeral_test_rtsp": "Test RTSP connection",
           "local_control_auth": "Local LAN control (HCNetSDK)"
@@ -640,6 +658,9 @@
       },
       "intercom_label_light": {
         "name": "Nameplate light"
+      },
+      "local_status_led": {
+        "name": "Status LED"
       }
     },
     "siren": {
@@ -696,7 +717,7 @@
     },
     "ptz_control_coordinates": {
       "name": "Move to image position",
-      "description": "Point a supported PTZ camera at normalized image coordinates (0\u20131), not pan/tilt angles. No stream is started. The device must advertise point/direct PTZ support.",
+      "description": "Point a supported PTZ camera at normalized image coordinates (0–1), not pan/tilt angles. No stream is started. The device must advertise point/direct PTZ support.",
       "fields": {
         "x_axis": {
           "name": "Horizontal position",
@@ -733,8 +754,8 @@
     "local_control_auth": {
       "options": {
         "disabled": "Disabled",
-        "verification_code": "Enabled \u2014 verification/sticker code (legacy cameras)",
-        "encryption_key": "Enabled \u2014 encryption key (modern cameras)"
+        "verification_code": "Enabled — verification/sticker code (legacy cameras)",
+        "encryption_key": "Enabled — encryption key (modern cameras)"
       }
     },
     "live_stream_source": {
@@ -844,7 +865,7 @@
       "message": "EZVIZ credentials could not be read or saved safely. Check storage; setup or migration will retry."
     },
     "request_forbidden": {
-      "message": "{operation} failed: EZVIZ denied permission ({detail}). For a shared device, ask the owner to review Account \u2192 Family & Guests and test the same action in the EZVIZ app with this account. Some devices or shared accounts may not support this operation."
+      "message": "{operation} failed: EZVIZ denied permission ({detail}). For a shared device, ask the owner to review Account → Family & Guests and test the same action in the EZVIZ app with this account. Some devices or shared accounts may not support this operation."
     },
     "request_timeout": {
       "message": "{operation} failed: the EZVIZ request timed out ({detail}). This may be temporary; a timeout alone does not require a restart or reauthentication."
@@ -884,6 +905,12 @@
     },
     "channel_setting_shared": {
       "message": "This setting is shared by the physical camera. Use its original camera entity rather than a lens entity."
+    },
+    "local_device_offline": {
+      "message": "The device is not connected to the local server."
+    },
+    "local_command_failed": {
+      "message": "The device did not confirm the command."
     }
   }
 }

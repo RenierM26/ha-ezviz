@@ -105,6 +105,11 @@ def add_entry(hass, **overrides):
 
 async def start_user(hass):
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == ["cloud_account", "local_device"]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "cloud_account"}
+    )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
     return result
@@ -122,7 +127,12 @@ async def test_timeout_form_http_serialization(hass, sdk, options):
         response = view.json(view._prepare_result_json(result))
     else:
         view = ConfigManagerFlowIndexView(hass.config_entries.flow)
-        response = await view._post_impl(MagicMock(), {"handler": DOMAIN})
+        menu = json.loads((await view._post_impl(MagicMock(), {"handler": DOMAIN})).body)
+        assert menu["type"] == "menu"
+        result = await hass.config_entries.flow.async_configure(
+            menu["flow_id"], {"next_step_id": "cloud_account"}
+        )
+        response = view.json(view._prepare_result_json(result))
     assert response.status == 200
     result = json.loads(response.body)
     assert result["step_id"] == ("cloud" if options else "user")

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add optional [local devices without the EZVIZ cloud](docs/local-devices.md):
+  Home Assistant serves the device's LBS/DAS itself (verified with the CS-T30
+  smart plug). Adding an entry now starts with a choice between a cloud account
+  and a local device; existing cloud entries are unchanged.
 - Qualify Home Assistant 2026.11.3 and 2026.12.0 with SDK 2.8.0 and 2.9.0.
 - **Breaking:** The upcoming release requires Home Assistant 2026.11.3 or later.
   Upgrade Home Assistant first or stay on EZVIZ 0.4.2.
