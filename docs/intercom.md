@@ -67,7 +67,9 @@ Image-less pushes work. Ringing/unlock events, including the SDK
 thumbnails and unknown notification families do not update camera alarm state.
 The raw `ezviz_push_event` bus is retained. Standard alarm aliases remain, but
 SDK 2.5.0 call/unknown layouts no longer expose camera-alarm fields; raw bus
-consumers must branch by notification family.
+consumers must branch by notification family. Camera setting reports
+(`devStatus`) are [readback hints](architecture.md#camera-setting-notifications),
+not alarm or intercom events, and do not reach this bus.
 
 One opt-in SDK history read retrieves at most 50 recent messages per normal poll.
 This is bounded best-effort recovery, not guaranteed lossless backfill across
