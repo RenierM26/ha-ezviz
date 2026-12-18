@@ -12,12 +12,29 @@ This describes current contracts; it is not a proposal to replace working owners
 | Installation identity, staged login, canonical token snapshot | `tokens.py` | Acknowledge durable private Store writes; retain opaque SDK fields, shared locks and revisions; reject stale writers. |
 | Committed per-camera options and key changes | `credentials.py` | Serialize device operation and local commit; reject conflicting edits; do not resurrect removed entries. |
 | Account polling, accepted inventory and command executor ownership | `coordinator.py`, `workers.py` | One shared poll owner; retain pending work through cancellation/unload; native tests block network/DNS. |
-| Push start, retry, fatal classification and cached event projection | `mqtt.py` | Polling remains independent; authenticate only for actual auth failures; never read lock-held SDK diagnostics on the event loop. |
+| Push start, retry, fatal classification, status readback hints and cached event projection | `mqtt.py` | Polling remains independent; authenticate only for actual auth failures; never read lock-held SDK diagnostics on the event loop. |
 | Account lifetime and cleanup | `RuntimeCleanup`, `entry.runtime_data` | Stop push and outstanding work before closing HTTP; retain ownership when foreground unload times out or cleanup fails. |
 | Entity presentation and actions | Canonical HA platform modules | Preserve unique IDs/action names; use shared availability, cached observations and safe errors rather than guessing permissions. |
 | Shared availability and inventory commands | `availability.py`, `inventory.py`, `entity.py` | Offline/missing/stale state is not available; no optimistic plug state update before accepted polling. |
 | Images, media and proxy requests | `image.py`, `camera.py`, `media_source.py`, `views.py` | Respect account ownership; execute blocking CPU/network boundaries appropriately; serialize stream creation/removal. |
 | Diagnostics and repairs | `diagnostics.py`, `repairs.py`, `errors.py` | Export allowlisted cached metadata without secrets; permission/timeouts do not automatically imply reauth or unsupported hardware. |
+
+## Camera setting notifications
+
+The decoded Channel-99 `devStatus` family is separate from the alarm and
+intercom paths. For a camera already in this entry, unqualified device-wide
+(channel zero) reports for voice prompt, status light, infrared, sound,
+watermark or binary defence can request an earlier account poll. The
+integration passes only the serial across the thread boundary. It never
+uses the pushed value to overwrite a lens, create a capability, confirm a
+command or mark a device healthy.
+
+The first hint requests the existing delayed setting readback (normally
+two seconds, subject to HA coordinator throttling). A burst shares one
+deadline; a write still gets its full propagation delay. Reports arriving
+during readback can queue one trailing refresh. Missing, unsupported or
+ambiguous reports leave normal polling in charge. Device status payloads
+are not published as `ezviz_push_event` alarms, even with both serial aliases.
 
 ## Startup and shutdown
 

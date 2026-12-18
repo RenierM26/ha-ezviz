@@ -35,6 +35,34 @@ _AUTH_FATAL_MESSAGES = {
 }
 
 
+# Only device-wide properties with observed status notifications. These are
+# readback hints, never values to merge into a snapshot or command inputs.
+_SWITCH_HINTS = frozenset(
+    {"switch_1", "switch_3", "switch_10", "switch_22", "switch_702"}
+)
+
+
+def _setting_serial(ext: dict) -> str | None:
+    """Select a camera for readback from an unqualified Channel-99 status."""
+    serial = ext.get("deviceSerial")
+    if (
+        not isinstance(serial, str)
+        or not serial
+        or ext.get("device_serial", serial) != serial
+        or ext.get("localIndex") != "0"
+        or "domain" in ext
+        or ext.get("version", "") not in ("", "v3")
+    ):
+        return None
+    key, value = ext.get("key"), ext.get("value")
+    if key == "defence_setting" and isinstance(value, dict):
+        status = value.get("status")
+        return serial if type(status) is int and status in (0, 1) else None
+    if isinstance(key, str) and key in _SWITCH_HINTS and isinstance(value, bool):
+        return serial
+    return None
+
+
 class EzvizMqttHandler:
     """Wrapper for MQTT client to forward Ezviz push events into HA."""
 
@@ -286,16 +314,28 @@ class EzvizMqttHandler:
             "fatal_failure_category": self._fatal_failure_category,
         }
 
+    def _request_setting_refresh(self, serial: str) -> None:
+        """Recheck membership and shutdown on the HA loop, not the MQTT thread."""
+        if not self._stopping.is_set() and serial in (self._coordinator.data or {}):
+            self._coordinator.settings.request_status_refresh()
+
     def _on_message(self, event: dict) -> None:
         """Handle incoming MQTT push message (called from MQTT thread)."""
 
         if self._stopping.is_set() or not isinstance(event, dict):
             return
         ext = event.get("ext")
-        if (
-            not isinstance(ext, dict)
-            or not isinstance(ext.get("device_serial"), str)
-            or not ext.get("device_serial")
+        if not isinstance(ext, dict):
+            return
+        if ext.get("x-type") == "devStatus":
+            if serial := _setting_serial(ext):
+                self._hass.loop.call_soon_threadsafe(
+                    self._request_setting_refresh, serial
+                )
+            # Even a malformed status with a legacy serial is not an alarm.
+            return
+        if not isinstance(ext.get("device_serial"), str) or not ext.get(
+            "device_serial"
         ):
             return
         event = deepcopy(event)

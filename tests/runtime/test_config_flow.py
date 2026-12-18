@@ -103,6 +103,17 @@ def add_entry(hass, **overrides):
     return entry
 
 
+def add_options_entry(hass, **overrides):
+    """Options flows require a migrated account; token tests still use legacy entries."""
+    return add_entry(
+        hass,
+        version=flow.EzvizConfigFlow.VERSION,
+        minor_version=flow.EzvizConfigFlow.MINOR_VERSION,
+        data={"type": ATTR_TYPE_CLOUD, "url": REGION_URLS["eu"]},
+        **overrides,
+    )
+
+
 async def start_user(hass):
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
     assert result["type"] is FlowResultType.FORM
@@ -114,7 +125,7 @@ async def start_user(hass):
 async def test_timeout_form_http_serialization(hass, sdk, options):
     """The HTTP view must render timeout forms, not just validate submissions."""
     if options:
-        entry = add_entry(hass)
+        entry = add_options_entry(hass)
         manager = hass.config_entries.options
         result = await manager.async_init(entry.entry_id)
         result = await manager.async_configure(result["flow_id"], {"next_step_id": "cloud"})
@@ -250,7 +261,7 @@ async def test_login_errors_retry(hass, sdk, reauth, mfa, error, expected):
 
 
 async def start_camera(hass, monkeypatch, *, cameras=True, battery=False):
-    entry = add_entry(hass)
+    entry = add_options_entry(hass)
     client = MagicMock()
     client.get_cam_key.return_value = "fetched-encryption"
     client.get_cam_auth_code.return_value = "fetched-sticker"
@@ -339,7 +350,7 @@ async def test_no_cameras(hass, monkeypatch):
     [{}, {"timeout": 41, "cameras": {"OTHER": {"enc_key": "keep"}}, "future_option": True}],
 )
 async def test_cloud_options(hass, options):
-    entry = add_entry(hass, options=options)
+    entry = add_options_entry(hass, options=options)
     entry.runtime_data = SimpleNamespace(coordinator=SimpleNamespace(data={}))
     manager = hass.config_entries.options
     result = await manager.async_init(entry.entry_id)
@@ -582,7 +593,7 @@ async def test_valid_custom_host_forms(hass, sdk, host, expected):
 @pytest.mark.parametrize("options", [False, True])
 async def test_timeout_validation_and_recovery(hass, sdk, options, timeout):
     if options:
-        entry = add_entry(hass)
+        entry = add_options_entry(hass)
         manager = hass.config_entries.options
         result = await manager.async_init(entry.entry_id)
         result = await manager.async_configure(result["flow_id"], {"next_step_id": "cloud"})

@@ -11,10 +11,10 @@ from pyezvizapi.devices.snapshot import DeviceState, LightState
 from pyezvizapi.exceptions import HTTPError, PyEzvizError
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     ColorMode,
     LightEntity,
     LightEntityDescription,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -273,11 +273,13 @@ class EzvizLight(EzvizEntity, LightEntity):
         """Set related values before the shared delayed observation."""
         try:
             if (
-                ATTR_BRIGHTNESS in kwargs
+                LightServiceArgument.BRIGHTNESS in kwargs
                 and self.entity_description.set_brightness is not None
             ):
                 await self.async_write_setting(
-                    prepare=lambda: self._prepare_brightness(kwargs[ATTR_BRIGHTNESS])
+                    prepare=lambda: self._prepare_brightness(
+                        kwargs[LightServiceArgument.BRIGHTNESS]
+                    )
                 )
             await self.async_write_setting(prepare=lambda: self._prepare_power(True))
         except (HTTPError, PyEzvizError, OSError, TimeoutError) as err:

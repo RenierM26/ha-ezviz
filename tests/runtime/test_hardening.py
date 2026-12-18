@@ -40,7 +40,7 @@ from homeassistant.core import EVENT_HOMEASSISTANT_STOP, CoreState
 from homeassistant.exceptions import HomeAssistantError
 
 
-def entry_for(hass, *, state=ConfigEntryState.NOT_LOADED):
+def entry_for(hass, *, state=ConfigEntryState.NOT_LOADED, version=4, minor_version=1):
     """Construct a real entry; only test registration mirrors HA's test helper."""
     token = {
         "session_id": "synthetic",
@@ -60,21 +60,26 @@ def entry_for(hass, *, state=ConfigEntryState.NOT_LOADED):
         },
         discovery_keys={},
         domain=DOMAIN,
-        minor_version=1,
+        minor_version=minor_version,
         options={"cameras": {}},
         source=SOURCE_USER,
         state=state,
         subentries_data=(),
         title="Synthetic",
         unique_id=None,
-        version=4,
+        version=version,
     )
     hass.config_entries._entries[entry.entry_id] = entry
     return entry
 
 
 def entities(hass, *, lens_total=1):
-    entry = entry_for(hass)
+    """Model an already set-up camera account eligible for options flows."""
+    entry = entry_for(
+        hass,
+        version=config_flow.EzvizConfigFlow.VERSION,
+        minor_version=config_flow.EzvizConfigFlow.MINOR_VERSION,
+    )
     api = SimpleNamespace(
         capture_picture=MagicMock(
             return_value={"captureInfo": {"picUrl": "https://images.example.invalid/capture"}}

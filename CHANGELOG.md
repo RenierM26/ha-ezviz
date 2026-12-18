@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Request an earlier account refresh after supported Channel-99 camera
+  setting reports. Device status messages are not alarms and no longer
+  reach `ezviz_push_event` through the legacy serial alias.
+
 - Qualify Home Assistant 2026.11.3 and 2026.12.0 with SDK 2.8.0 and 2.9.0.
 - **Breaking:** The upcoming release requires Home Assistant 2026.11.3 or later.
   Upgrade Home Assistant first or stay on EZVIZ 0.4.2.
