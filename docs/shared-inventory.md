@@ -7,6 +7,9 @@ known online status (vendor code 1). Missing/unknown status, code 2, a failed po
 or a failed individual device render makes the entity unavailable. A partial
 push event does not clear an account-poll failure.
 
+The optional [Connectivity diagnostic](capability-coverage.md) is the exception:
+it remains available to report a fresh, explicit offline observation.
+
 With the new SDK inventory API, one coordinator poll serves every family. Existing
 camera platforms keep their camera-only dictionary projection and unchanged
 serial-based unique IDs. Non-camera adapters use the same inventory and health.
@@ -24,7 +27,7 @@ work; arbitrary custom blocking hooks still cannot be interrupted by Python.
 | Detector | Battery percentage and raw contact/water/siren/radio/power diagnostics | Raw enum/radio diagnostics are disabled by default; no assumed radio units |
 | Contact / water | Disabled-by-default binary views | Unknown until a model-specific semantic policy is qualified; raw 0/1 is not booleanized |
 | Light bulb | On/off light with observed command metadata | No inferred brightness/color temperature scale |
-| Smart plug | On/off outlet switch | No inferred power/energy measurements |
+| Smart plug | On/off outlet switch and opt-in power-loss recovery | Recovery requires explicit ownership and channel-1 readback; no inferred power/energy measurements |
 
 The contact/water binary views intentionally remain `unknown` with current SDK
 polling. This is not a claim of hardware-qualified detector alarm semantics.
@@ -189,9 +192,12 @@ it automatically.
 
 ## Firmware status and plug channels
 
-Plug status selects the explicit device channel0 rather than a later unrelated
-outlet. Missing channelNo uses the SDK's documented unscoped fallback. Firmware
-availability accepts positive codes; progress remains active through upgrading,
+The plug relay uses device channel 0 rather than a later unrelated outlet.
+If `channelNo` is missing, the relay uses the SDK's unscoped fallback.
+[Power-loss recovery](capability-coverage.md) requires explicit channel 1
+for both readback and writes and never uses that fallback.
+
+Firmware availability accepts positive codes; progress remains active through upgrading,
 rebooting, waiting and downloading. Existing camera update IDs stay unchanged;
 update entities expose `upgrade_status` and `upgrade_phase` as state attributes.
 No firmware upgrades are performed by the acceptance tests.

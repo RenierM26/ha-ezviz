@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- Add optional cloud connectivity, network diagnostics on bulbs/plugs and
+  indoor monitors, and read-only contact/siren setting diagnostics. Camera
+  network sensors can appear after a later poll, using their existing
+  enabled-by-default policy. Registered detector and network sensors survive
+  reloads even if their readings are temporarily missing.
+- **Breaking:** Existing camera Wi-Fi signal and SSID sensors report
+  `unavailable` on Ethernet instead of stale wireless values. Otherwise,
+  missing telemetry on a current online camera remains `unknown`. Update
+  [automations that use those states](docs/capability-coverage.md#automation-compatibility).
+- **Breaking:** [Alarm and call push switches](docs/capability-coverage.md#push-notification-switches)
+  appear only after the camera reports the matching setting, excluding
+  reported shared cameras. Calls require doorbell talk (101), not alarm
+  voice (7). After startup or reload, unsupported saved switches can be
+  removed in Home Assistant. Kept IDs are reused if support returns. All
+  three notification switches now appear under **Configuration** and refuse
+  writes without valid state; offline notification `"0"` is off.
+- Add an opt-in Human-activated light switch only for cameras reporting the
+  matching mode and a known channel-1 state. Existing switch routes are unchanged.
+- Add opt-in outlet power-loss recovery for online plugs with explicit
+  ownership, capability 189 and unambiguous channel-1 readback. Enabling
+  recovery can restore power after an outage. The relay control is unchanged.
+
 - Request an earlier account refresh after supported Channel-99 camera
   setting reports. Device status messages are not alarms and no longer
   reach `ezviz_push_event` through the legacy serial alias.

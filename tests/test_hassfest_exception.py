@@ -1,6 +1,7 @@
 """Keep the single custom-only dependency waiver narrow and fail-closed."""
 
 import importlib.util
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,6 +13,11 @@ SPEC = importlib.util.spec_from_file_location(
 assert SPEC is not None and SPEC.loader is not None
 CHECK = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CHECK)
+
+
+def test_waiver_matches_manifest_requirement():
+    path = Path(__file__).resolve().parents[1] / "custom_components/ezviz_cloud/manifest.json"
+    assert json.loads(path.read_text())["requirements"] == [CHECK.EXPECTED_REQUIREMENT]
 
 
 def integration(**overrides):

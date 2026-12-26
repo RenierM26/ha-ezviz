@@ -10,13 +10,15 @@ from typing import Any, override
 from pyezvizapi import EzvizClient
 from pyezvizapi.constants import DeviceCatagories, DeviceSwitchType, SupportExt
 from pyezvizapi.devices.channels import reported_video_channel_numbers
+from pyezvizapi.devices.firmware import integer_code
 from pyezvizapi.devices.intercom import (
     ChimeField,
     chime_value,
     label_light_value,
     set_label_light,
 )
-from pyezvizapi.devices.observation import camera_switch_states
+from pyezvizapi.devices.metadata import device_category
+from pyezvizapi.devices.observation import camera_switch_states, power_state
 from pyezvizapi.devices.snapshot import DeviceState, PlugState
 from pyezvizapi.exceptions import HTTPError, InvalidHost, PyEzvizError
 from pyezvizapi.feature import (
@@ -33,9 +35,11 @@ from homeassistant.components.switch import (
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .const import DOMAIN
 from .coordinator import EzvizDataUpdateCoordinator, LocalRtspCoordinator
 from .credentials import camera_options
 from .entity import (
@@ -46,13 +50,18 @@ from .entity import (
 )
 from .errors import request_error
 from .intercom import prepare_chime
-from .inventory import async_add_inventory_entities, async_set_power
+from .inventory import (
+    async_add_camera_inventory_entities,
+    async_add_inventory_entities,
+    async_set_power,
+)
 from .local import CONF_LOCAL_CONTROL_AUTH, LocalControlAuth, local_controls_eligible
 from .migration import migrate_unique_ids_with_coordinator
 from .runtime import EzvizConfigEntry
 from .setting_writes import SettingCommand
 from .utility import (
     PortSecurityToggle,
+    SupportExtView,
     intelligent_app_available,
     intelligent_app_value_fn,
     passes_description_gates,
@@ -74,6 +83,7 @@ class EzvizSwitchEntityDescription(SwitchEntityDescription):
     """EZVIZ switch with capability & device-category gating."""
 
     value_fn: Callable[[dict[str, Any]], Any] | None = None
+    observed_value_fn: Callable[[dict[str, Any]], bool | None] | None = None
     method: Callable[[EzvizClient, str, int], Any] | None = None
     intelligent_app: str | None = None
     snapshot_osd: bool = False
@@ -130,7 +140,11 @@ def _switch_channel_no(
     camera_data: dict[str, Any], switch_type: DeviceSwitchType
 ) -> int | None:
     """Choose an app route, preserving a reported legacy device-wide route."""
-    if switch_type in (DeviceSwitchType.LIGHT_FLICKER, DeviceSwitchType.ALL_DAY_VIDEO):
+    if switch_type in (
+        DeviceSwitchType.LIGHT_FLICKER,
+        DeviceSwitchType.ALL_DAY_VIDEO,
+        DeviceSwitchType.DEVICE_HUMAN_RELATE_LIGHT,
+    ):
         return 1
     if (
         switch_type in _SELECTED_CAMERA_SWITCHES
@@ -171,6 +185,10 @@ def _channel_switch_states(
     device_states: Mapping[int, bool | None],
 ) -> Mapping[int, bool | None]:
     """Read the selected switch without using a sibling lens observation."""
+    if switch_type is DeviceSwitchType.DEVICE_HUMAN_RELATE_LIGHT:
+        state = _human_light_state(camera_data)
+        return {} if state is None else {switch_type.value: state}
+
     channel = _switch_channel_no(camera_data, switch_type)
     if channel is None:
         return {}
@@ -284,14 +302,40 @@ def _supports_status_light(data: dict[str, Any]) -> bool:
     return True
 
 
-def _supports_active_defense_light(data: dict[str, Any]) -> bool:
-    """Use the app's switch-301 state route only for non-shared devices."""
+def _not_reported_shared(data: dict[str, Any]) -> bool:
+    """Reject resources explicitly reported as shared with this account."""
     resources = data.get("resourceInfos")
     shared = isinstance(resources, (list, tuple)) and any(
         isinstance(row, Mapping) and str(row.get("shareType")) == "2"
         for row in resources
     )
     return not shared
+
+
+def _supports_call_push(data: dict[str, Any]) -> bool:
+    """Match the app's answer-call control, not its alarm sound capability."""
+    support = SupportExtView.from_camera_data(data).get(
+        str(SupportExt.SupportDoorbellTalk.value)
+    )
+    # Accept positive decimal capability codes, not partial parses or token lists.
+    code = str(support)
+    return (
+        code.isascii()
+        and code.isdecimal()
+        and not code.startswith("0")
+        and device_category(data, require_agreement=True)
+        not in (None, "VideocallCamera")
+        and _not_reported_shared(data)
+    )
+
+
+def _notification_observation(
+    data: dict[str, Any], section: str, key: str, *, inverted: bool = False
+) -> bool | None:
+    """Read strict source flags, not SDK compatibility defaults."""
+    block = data.get(section)
+    value = power_state(block.get(key)) if isinstance(block, Mapping) else None
+    return value if value is None or not inverted else not value
 
 
 def _supports_wifi_status_light(data: dict[str, Any]) -> bool:
@@ -303,6 +347,38 @@ def _supports_wifi_status_light(data: dict[str, Any]) -> bool:
         if isinstance(model, str) and model
         else str(data.get("device_sub_category")).casefold() in {"w1", "w3", "w3c"}
     )
+
+
+def _human_light_state(data: dict[str, Any]) -> bool | None:
+    """Recognize the app's specific lighting mode and one unambiguous route."""
+    mode = SupportExtView.from_camera_data(data).get(
+        str(SupportExt.SupportLightRelate.value)
+    )
+    if integer_code(mode) != 3 or not _not_reported_shared(data):
+        return None
+    return _explicit_channel_one_switch(
+        data, DeviceSwitchType.DEVICE_HUMAN_RELATE_LIGHT
+    )
+
+
+def _explicit_channel_one_switch(
+    data: Mapping[str, Any], switch_type: DeviceSwitchType
+) -> bool | None:
+    """Read an explicit, unambiguous channel-one switch observation."""
+    rows = data.get("SWITCH")
+    if not isinstance(rows, (list, tuple)):
+        return None
+    # Do not use the legacy flat mapping or use unscoped/sibling rows as proof
+    # of the app's fixed channel-1 write route for this new control.
+    observations = {
+        power_state(row.get("enable"))
+        for row in rows
+        if isinstance(row, Mapping)
+        and type(row.get("type")) is int
+        and row["type"] == switch_type.value
+        and integer_code(row.get("channelNo")) == 1
+    }
+    return observations.pop() if len(observations) == 1 else None
 
 
 def _supplement_light_method(client: EzvizClient, serial: str, enable: int) -> Any:
@@ -413,7 +489,7 @@ _STATIC_SWITCHES: tuple[EzvizSwitchEntityDescription, ...] = (
         device_class=SwitchDeviceClass.SWITCH,
         supported_ext_key=str(SupportExt.SupportActiveDefense.value),
         supported_ext_value=["2"],
-        is_supported_fn=_supports_active_defense_light,
+        is_supported_fn=_not_reported_shared,
         channel_switch=DeviceSwitchType.LIGHT_FLICKER,
     ),
     EzvizSwitchEntityDescription(
@@ -540,24 +616,12 @@ _STATIC_SWITCHES: tuple[EzvizSwitchEntityDescription, ...] = (
         method=lambda client, serial, enable: client.set_video_enc(serial, enable),
     ),
     EzvizSwitchEntityDescription(
-        key="push_notify_alarm",
-        translation_key="push_notify_alarm",
-        value_fn=lambda d: d.get("push_notify_alarm"),
-        method=lambda client, serial, enable: client.do_not_disturb(serial, enable ^ 1),
-    ),
-    EzvizSwitchEntityDescription(
-        key="push_notify_call",
-        translation_key="push_notify_call",
-        supported_ext_key=str(SupportExt.SupportAlarmVoice.value),
-        value_fn=lambda d: d.get("push_notify_call"),
-        method=lambda client, serial, enable: client.set_answer_call(
-            serial, enable ^ 1
-        ),
-    ),
-    EzvizSwitchEntityDescription(
         key="offline_notify",
         translation_key="offline_notify",
-        value_fn=lambda d: d.get("offline_notify"),
+        entity_category=EntityCategory.CONFIG,
+        observed_value_fn=lambda d: _notification_observation(
+            d, "deviceInfos", "offlineNotify"
+        ),
         method=lambda client, serial, enable: client.set_offline_notification(
             serial, enable
         ),
@@ -626,9 +690,40 @@ INTELLIGENT_APP_DESCRIPTIONS: tuple[EzvizSwitchEntityDescription, ...] = tuple(
 )
 
 
-SWITCHES: tuple[EzvizSwitchEntityDescription, ...] = (
-    _STATIC_SWITCHES + INTELLIGENT_APP_DESCRIPTIONS
+_PUSH_SWITCHES = (
+    EzvizSwitchEntityDescription(
+        key="push_notify_alarm",
+        translation_key="push_notify_alarm",
+        entity_category=EntityCategory.CONFIG,
+        is_supported_fn=_not_reported_shared,
+        observed_value_fn=lambda d: _notification_observation(
+            d, "NODISTURB", "alarmEnable", inverted=True
+        ),
+        method=lambda client, serial, enable: client.do_not_disturb(serial, enable ^ 1),
+    ),
+    EzvizSwitchEntityDescription(
+        key="push_notify_call",
+        translation_key="push_notify_call",
+        entity_category=EntityCategory.CONFIG,
+        is_supported_fn=_supports_call_push,
+        observed_value_fn=lambda d: _notification_observation(
+            d, "NODISTURB", "callingEnable", inverted=True
+        ),
+        method=lambda client, serial, enable: client.set_answer_call(
+            serial, enable ^ 1
+        ),
+    ),
 )
+
+_HUMAN_ACTIVATED_LIGHT = EzvizSwitchEntityDescription(
+    key="DEVICE_HUMAN_RELATE_LIGHT",
+    translation_key="human_activated_light",
+    entity_category=EntityCategory.CONFIG,
+    entity_registry_enabled_default=False,
+    channel_switch=DeviceSwitchType.DEVICE_HUMAN_RELATE_LIGHT,
+)
+_SETUP_SWITCHES = _STATIC_SWITCHES + INTELLIGENT_APP_DESCRIPTIONS
+SWITCHES = (*_SETUP_SWITCHES, *_PUSH_SWITCHES, _HUMAN_ACTIVATED_LIGHT)
 
 
 async def async_setup_entry(
@@ -658,10 +753,54 @@ async def async_setup_entry(
             states = camera_switch_states(camera_data)
         entities.extend(
             EzvizSwitch(coordinator, serial, desc)
-            for desc in SWITCHES
+            for desc in _SETUP_SWITCHES
             if _is_desc_supported(camera_data, desc, states)
         )
 
+    registry = er.async_get(hass)
+
+    def push_switch(
+        serial: str,
+        _data: dict[str, Any],
+        existing: EzvizSwitch | None,
+        *,
+        description: EzvizSwitchEntityDescription,
+    ) -> EzvizSwitch | None:
+        """Leave saved IDs unclaimed and removable until the switch is usable."""
+        if existing is not None or not coordinator.device_is_current(serial):
+            return None
+        entity_id = registry.async_get_entity_id(
+            "switch", DOMAIN, f"{serial}_{description.key}"
+        )
+        if entity_id is not None:
+            saved = registry.async_get(entity_id)
+            if saved is None or saved.config_entry_id != entry.entry_id:
+                return None
+        entity = EzvizSwitch(coordinator, serial, description)
+        return entity if entity.available else None
+
+    for description in _PUSH_SWITCHES:
+        async_add_camera_inventory_entities(
+            coordinator,
+            entry,
+            async_add_entities,
+            partial(push_switch, description=description),
+        )
+
+    def human_light(
+        serial: str, data: dict[str, Any], existing: EzvizSwitch | None
+    ) -> EzvizSwitch | None:
+        if (
+            existing is None
+            and coordinator.device_is_current(serial)
+            and _human_light_state(data) is not None
+        ):
+            return EzvizSwitch(coordinator, serial, _HUMAN_ACTIVATED_LIGHT)
+        return None
+
+    async_add_camera_inventory_entities(
+        coordinator, entry, async_add_entities, human_light
+    )
     async_add_inventory_entities(
         coordinator, entry, async_add_entities, "plug", plug_entities
     )
@@ -726,12 +865,15 @@ class EzvizSwitch(EzvizEntity, SwitchEntity):
     @property
     @override
     def available(self) -> bool:
-        """Keep routed switches unavailable without matching observations."""
-        return super().available and (
-            self.entity_description.channel_switch is None
-            or _is_desc_supported(
-                self.data, self.entity_description, self._switch_states()
+        """Keep observation-backed switches unavailable without a valid value."""
+        if not super().available:
+            return False
+        if self.entity_description.observed_value_fn is not None:
+            return self.is_on is not None and _is_desc_supported(
+                self.data, self.entity_description, {}
             )
+        return self.entity_description.channel_switch is None or _is_desc_supported(
+            self.data, self.entity_description, self._switch_states()
         )
 
     @property
@@ -743,6 +885,8 @@ class EzvizSwitch(EzvizEntity, SwitchEntity):
                 self.data, switch_type, self._switch_states()
             )
             return states.get(switch_type.value)
+        if (observe := self.entity_description.observed_value_fn) is not None:
+            return observe(self.data)
         if (value_fn := self.entity_description.value_fn) is not None:
             return bool(value_fn(self.data))
         return None
@@ -758,6 +902,11 @@ class EzvizSwitch(EzvizEntity, SwitchEntity):
             return SettingCommand(
                 partial(client.set_people_detection, channel_no=channel),
                 (self._serial, on),
+            )
+        if switch_type is DeviceSwitchType.DEVICE_HUMAN_RELATE_LIGHT:
+            # Qualify only the app's modern, explicit channel-1 command.
+            return SettingCommand(
+                client.set_switch_v3, (self._serial, switch_type.value, on, channel)
             )
         if switch_type is DeviceSwitchType.ALL_DAY_VIDEO:
             return SettingCommand(
@@ -787,6 +936,15 @@ class EzvizSwitch(EzvizEntity, SwitchEntity):
             (self._serial, app_name, on, resource_id),
         )
 
+    def _prepare_legacy_switch(self, on: bool) -> SettingCommand:
+        if self.entity_description.observed_value_fn is not None and not self.available:
+            raise HomeAssistantError("EZVIZ notification setting is unavailable")
+        method = self.entity_description.method
+        assert method is not None
+        return SettingCommand(
+            method, (self.coordinator.ezviz_client, self._serial, int(on))
+        )
+
     async def _async_set_switch(self, on: bool) -> None:
         try:
             if (switch_type := self.entity_description.channel_switch) is not None:
@@ -800,13 +958,8 @@ class EzvizSwitch(EzvizEntity, SwitchEntity):
             elif self.entity_description.snapshot_osd:
                 await self.async_write_setting(prepare=lambda: self._prepare_osd(on))
             else:
-                method = self.entity_description.method
-                assert method is not None
                 await self.async_write_setting(
-                    method,
-                    self.coordinator.ezviz_client,
-                    self._serial,
-                    int(on),
+                    prepare=lambda: self._prepare_legacy_switch(on)
                 )
         except (HTTPError, PyEzvizError, InvalidHost, OSError, TimeoutError) as err:
             raise request_error("Set switch", err) from err
@@ -851,15 +1004,98 @@ class EzvizInventoryPlug(EzvizInventoryEntity, SwitchEntity):
         await async_set_power(self, False)
 
 
+def _is_outlet_owner(share_type: object) -> bool:
+    """Only exact ownership codes qualify; never coerce booleans or strings."""
+    return (type(share_type) is int and share_type in (0, 1)) or (
+        isinstance(share_type, str) and share_type in ("0", "1")
+    )
+
+
+def _outlet_recovery_state(state: DeviceState | None) -> bool | None:
+    """Read the recovery setting from the same channel used for writes."""
+    if not isinstance(state, PlugState) or state.online is not True:
+        return None
+    data = state.values
+    support = data.get("supportExt")
+    if not isinstance(support, Mapping) or integer_code(support.get("189")) != 1:
+        return None
+    resources = data.get("resourceInfos")
+    # Every reported resource must belong to this plug and confirm ownership.
+    if (
+        not isinstance(resources, (list, tuple))
+        or not resources
+        or not all(
+            isinstance(row, Mapping)
+            and row.get("deviceSerial") == state.serial
+            and _is_outlet_owner(row.get("shareType"))
+            for row in resources
+        )
+    ):
+        return None
+    return _explicit_channel_one_switch(data, DeviceSwitchType.OUTLET_RECOVER)
+
+
+class EzvizOutletRecovery(EzvizInventoryEntity, SwitchEntity):
+    """Restore the relay's previous state after an interruption."""
+
+    _attr_translation_key = "outlet_power_recovery"
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, coordinator: EzvizDataUpdateCoordinator, serial: str) -> None:
+        """Initialize the optional configuration switch."""
+        super().__init__(coordinator, serial)
+        self._attr_unique_id = f"{serial}_outlet_power_recovery"
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """Report recovery readback, independent of relay power."""
+        return _outlet_recovery_state(self.device_state)
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Require current, usable channel-one data."""
+        return super().available and self.is_on is not None
+
+    def _prepare_recovery(self, on: bool) -> SettingCommand:
+        if not self.available:
+            raise HomeAssistantError("EZVIZ outlet power recovery is unavailable")
+        return SettingCommand(
+            self.coordinator.ezviz_client.set_switch_v3,
+            (self.serial, DeviceSwitchType.OUTLET_RECOVER.value, on, 1),
+        )
+
+    async def _async_set_recovery(self, on: bool) -> None:
+        try:
+            await self.async_write_setting(prepare=lambda: self._prepare_recovery(on))
+        except (HTTPError, PyEzvizError, InvalidHost, OSError, TimeoutError) as err:
+            raise request_error("Set outlet power recovery", err) from err
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable recovery through the shared writer."""
+        await self._async_set_recovery(True)
+
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disable recovery through the shared writer."""
+        await self._async_set_recovery(False)
+
+
 def plug_entities(
     coordinator: EzvizDataUpdateCoordinator, serial: str, state: DeviceState
-) -> list[EzvizInventoryPlug]:
-    """Create an on/off plug only with a known power state."""
-    return (
-        [EzvizInventoryPlug(coordinator, serial)]
-        if isinstance(state, PlugState) and state.is_on is not None
-        else []
-    )
+) -> list[EzvizInventoryPlug | EzvizOutletRecovery]:
+    """Discover relay power and recovery independently."""
+    entities: list[EzvizInventoryPlug | EzvizOutletRecovery] = []
+    if isinstance(state, PlugState) and state.is_on is not None:
+        entities.append(EzvizInventoryPlug(coordinator, serial))
+    if _outlet_recovery_state(state) is not None and coordinator.device_is_current(
+        serial
+    ):
+        entities.append(EzvizOutletRecovery(coordinator, serial))
+    return entities
 
 
 class EzvizRtspSwitch(
