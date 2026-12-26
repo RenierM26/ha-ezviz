@@ -1,8 +1,8 @@
 # SDK feature boundary migration
 
 The [manifest](../custom_components/ezviz_cloud/manifest.json) currently requires
-`pyezvizapi>=2.9.1`, and CI and local check profiles use the exact published version
-in [`requirements/sdk.txt`](../requirements/sdk.txt) (`pyezvizapi==2.9.1`).
+`pyezvizapi>=3.0.0`, and CI and local check profiles use the exact published version
+in [`requirements/sdk.txt`](../requirements/sdk.txt) (`pyezvizapi==3.0.0`).
 See [Development and checks](development.md) for the current setup. No editable
 checkout, source override or direct-Git dependency is required.
 
@@ -13,8 +13,10 @@ extraction [SDK #438](https://github.com/RenierM26/pyEzvizApi/pull/438) and the 
 refactor [SDK #439](https://github.com/RenierM26/pyEzvizApi/pull/439), plus
 length-delimited image framing [#441](https://github.com/RenierM26/pyEzvizApi/pull/441)
 and app image variants [#442](https://github.com/RenierM26/pyEzvizApi/pull/442).
-Pillow is an explicit Home Assistant Core dependency, so the SDK image
-helpers use HA's provided Pillow rather than adding another conflicting pin.
+SDK 3.0.0 uses TurboJPEG instead of Pillow for stacked JPEGs. HA 2026.12.3's
+camera integration already supplies PyTurboJPEG 1.8.3. Native `libturbojpeg`
+is needed for splitting, not for plain or tagged image selection. HA still
+uses Pillow to validate the camera preview cache.
 
 ## Ownership
 
@@ -65,9 +67,10 @@ the manifest and profile before running tests.
 
 ## Narrow Core dependency conflict
 
-Core's optional built-in EZVIZ integration still requests `pyezvizapi==1.0.5.0`.
-`tools/check_hassfest.py` permits only the exact custom-only
-`pyezvizapi>=2.9.1` conflict with that pin, with a visible warning. Other packages,
+Core's optional built-in EZVIZ integration uses `pyezvizapi==2.6.0` in
+HA 2026.12.3 (older validators use `==1.0.5.0`). `tools/check_hassfest.py`
+permits only the exact custom-only `pyezvizapi>=3.0.0` conflict with those
+pins, with a visible warning. Other packages,
 changed versions, additional errors and Core integrations remain fatal; negative
 controls cover the old 2.2.0 and 2.3.0 requirements too. This is **not** stock hassfest
 success or proof the built-in and custom integrations can coexist. Do not enable

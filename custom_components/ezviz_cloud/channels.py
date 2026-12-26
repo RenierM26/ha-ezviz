@@ -86,6 +86,24 @@ def registered_lens_serials(
     return serials
 
 
+def primary_video_channel(
+    coordinator: EzvizDataUpdateCoordinator,
+    serial: str,
+    numbers: tuple[int, ...],
+    *,
+    seen_one: bool,
+) -> int | None:
+    """Only a lone channel zero can provisionally represent the primary camera."""
+    if 1 in numbers:
+        return 1
+    if numbers != (0,) or seen_one:
+        return None
+    entry = coordinator.config_entry
+    if entry is not None and serial in registered_lens_serials(coordinator, entry):
+        return None
+    return 0
+
+
 def reported_lens_channels(
     coordinator: EzvizDataUpdateCoordinator,
     entry: EzvizConfigEntry,

@@ -956,7 +956,7 @@ def _outlet_recovery_state(state: DeviceState | None) -> bool | None:
     if not isinstance(support, Mapping) or integer_code(support.get("189")) != 1:
         return None
     resources = data.get("resourceInfos")
-    # Old SDKs omit resourceInfos; no evidence is not permission to write.
+    # Every reported resource must belong to this plug and confirm ownership.
     if (
         not isinstance(resources, (list, tuple))
         or not resources

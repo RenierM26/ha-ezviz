@@ -5,8 +5,9 @@ from collections.abc import Mapping
 from functools import partial
 from io import BytesIO
 import logging
-from typing import TYPE_CHECKING, Any, override
+from typing import Any, override
 
+import httpx2 as httpx
 from PIL import Image as PilImage
 from propcache.api import cached_property
 from pyezvizapi.constants import HIK_ENCRYPTION_HEADER
@@ -14,6 +15,7 @@ from pyezvizapi.devices.channels import (
     CameraChannel,
     CameraChannelError,
     camera_channels,
+    reported_video_channel_numbers,
     resolve_camera_channel,
 )
 from pyezvizapi.devices.images import (
@@ -31,29 +33,24 @@ from homeassistant.components.image import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import httpx_client
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.util import dt as dt_util
 
+from .alarm_images import AlarmPicture
 from .channels import (
     async_add_channel_entities,
     capture_signal,
     channel_available,
     is_additional_camera_lens,
+    primary_video_channel,
 )
 from .const import CONF_ENC_KEY, OPTIONS_KEY_CAMERAS
 from .coordinator import EzvizDataUpdateCoordinator
 from .entity import EzvizEntity
 from .runtime import EzvizConfigEntry
 from .workers import create_critical_task
-
-if TYPE_CHECKING:
-    import httpx2 as httpx
-else:
-    # Match the transport HA actually uses: 2026.10 uses httpx, 2026.11 uses httpx2.
-    httpx = vars(httpx_client).get("httpx2") or vars(httpx_client)["httpx"]
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -242,10 +239,12 @@ class EzvizLastMotion(EzvizEntity, ImageEntity):
         )
         self._attr_unique_id = f"{serial}_{unique_suffix}"
         self.entity_description = IMAGE_TYPE
-        self._attr_image_url = self.data["last_alarm_pic"]
-        self._attr_image_last_updated = dt_util.parse_datetime(
-            str(self.data["last_alarm_time"])
-        )
+        self._primary_seen = False
+        source = coordinator.last_motion_source(serial)
+        self._picture: AlarmPicture | None = source.picture
+        self._picture_channel = self._alarm_channel(source.picture)
+        self._attr_image_url = source.url
+        self._attr_image_last_updated = source.source_time
         self.alarm_image_password: str | None = credentials.get(CONF_ENC_KEY)
         if self._lens_index > 1:
             self._attr_name = f"Lens {self._lens_index} Last Motion"
@@ -278,6 +277,10 @@ class EzvizLastMotion(EzvizEntity, ImageEntity):
         if self.coordinator.shutting_down:
             return None
         password = self.alarm_image_password
+        picture = self._picture
+        channel = self._picture_channel
+        if picture is not None and channel is None:
+            return None
         key = (
             self._serial,
             self.entity_description.key,
@@ -289,13 +292,19 @@ class EzvizLastMotion(EzvizEntity, ImageEntity):
             key, lambda: self._fetch_url(url)
         ):
             try:
-                image_data = await self.coordinator.async_execute(
-                    _process_image_bytes,
-                    response.content,
-                    password,
-                    self._lens_index,
-                    self._lens_total,
-                )
+                if picture is not None and channel is not None:
+                    image_data = await self.coordinator.async_execute(
+                        picture.select, response.content, password, channel
+                    )
+                else:
+                    # Legacy polls and manual captures have no alarm layout.
+                    image_data = await self.coordinator.async_execute(
+                        _process_image_bytes,
+                        response.content,
+                        password,
+                        self._lens_index,
+                        self._lens_total,
+                    )
             except HomeAssistantError:
                 if self.coordinator.shutting_down:
                     return None
@@ -306,13 +315,18 @@ class EzvizLastMotion(EzvizEntity, ImageEntity):
                     self.entity_id,
                 )
                 return None
+            if image_data is None:
+                return None
             if _has_residual_encryption(image_data):
                 _LOGGER.warning(
                     "%s: Camera image remains encrypted; image not cached",
                     self.entity_id,
                 )
                 return None
-            return Image(content=image_data, content_type="image/jpeg")
+            return Image(
+                content=image_data,
+                content_type=infer_image_type(image_data) or "image/jpeg",
+            )
         return None
 
     @override
@@ -390,16 +404,35 @@ class EzvizLastMotion(EzvizEntity, ImageEntity):
             self.alarm_image_password = key
             self._invalidate_image()
 
-    def _sync_image_url(self) -> None:
-        """Follow the cloud alarm timestamp without refetching unchanged URLs."""
-        if self.data["last_alarm_pic"] != self._attr_image_url:
-            _LOGGER.debug("Image URL changed for %s", self.entity_id)
-
-            self._attr_image_url = self.data["last_alarm_pic"]
-            self._invalidate_image()
-        self._attr_image_last_updated = dt_util.parse_datetime(
-            str(self.data["last_alarm_time"])
+    def _alarm_channel(self, picture: AlarmPicture | None) -> int | None:
+        """Resolve the SDK channel separately from the one-based entity index."""
+        numbers = reported_video_channel_numbers(self.data)
+        self._primary_seen |= 1 in numbers
+        if picture is None:
+            return None
+        if not numbers:
+            # Legacy cameras lack video rows; never infer zero from a push.
+            return self._lens_index
+        if self._lens_index != 1:
+            return self._lens_index if self._lens_index in numbers else None
+        return primary_video_channel(
+            self.coordinator, self._serial, numbers, seen_one=self._primary_seen
         )
+
+    def _sync_image_url(self) -> None:
+        """Invalidate on selection changes but not on timestamp-only updates."""
+        source = self.coordinator.last_motion_source(self._serial)
+        channel = self._alarm_channel(source.picture)
+        if (
+            source.url != self._attr_image_url
+            or source.picture != self._picture
+            or channel != self._picture_channel
+        ):
+            self._attr_image_url = source.url
+            self._picture = source.picture
+            self._picture_channel = channel
+            self._invalidate_image()
+        self._attr_image_last_updated = source.source_time
 
 
 class EzvizSnapshot(EzvizLastMotion):
@@ -415,6 +448,7 @@ class EzvizSnapshot(EzvizLastMotion):
         """Initialize the snapshot image entity."""
         super().__init__(hass, coordinator, serial, credentials)
         self.entity_description = SNAPSHOT_TYPE
+        self._picture = None
         self._attr_unique_id = f"{serial}_{SNAPSHOT_TYPE.key}"
         self._attr_image_url = None
         self._attr_image_last_updated = None

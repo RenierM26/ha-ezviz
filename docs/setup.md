@@ -12,11 +12,15 @@ rewrite; flow behavior is covered by the native HA tests.
   Register/add/manage devices through that app and current vendor guidance. The
   old account-registration/web-login links are not prerequisites.
 - Check your selected release's HA/Python requirements. Published 0.4.2 requires HA
-  2026.10.4+. The upcoming release requires HA 2026.11.3+. Both require Python
-  3.14.2+. If you cannot upgrade HA to 2026.11.3, stay on EZVIZ 0.4.2. Do not
+  2026.10.4+. The upcoming release requires HA 2026.12.3+. Both require Python
+  3.14.2+. If you cannot upgrade HA to 2026.12.3, stay on EZVIZ 0.4.2. Do not
   replace HA OS/Container's managed Python.
-- Do not run this alongside built-in EZVIZ: its `pyezvizapi==1.0.5.0` pin conflicts
-  with this line's `>=2.9.1` requirement. The narrowly documented CI exception is
+- Let HA install the SDK. This branch requires `pyezvizapi>=3.0.0`. HA's camera
+  component supplies PyTurboJPEG. For legacy stacked JPEGs, the native
+  `libturbojpeg` library must also be available in the HA runtime. Separate
+  channel-tagged pictures do not need cropping. See [multi-lens cameras](multi-lens.md).
+- Do not run alongside built-in EZVIZ: HA 2026.12.3 pins `pyezvizapi==2.6.0`
+  there. The narrowly documented CI exception is
   not proof that both can load together. Do not force-install SDK packages into
   HA to hide a dependency conflict.
 - For an existing installation, first read [upgrading and rollback](upgrading.md).

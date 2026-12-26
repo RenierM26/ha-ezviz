@@ -1,7 +1,7 @@
 # Multi-lens cameras
 
-This branch requires the **published SDK 2.6.0 channel API**. The integration
-installs the SDK from PyPI; the runtime test profile pins it to 2.9.1.
+This branch requires **pyEzvizApi 3.0.0** or newer. The runtime test profile
+pins the published 3.0.0 wheel on Home Assistant 2026.12.3.
 
 ## Entities and compatibility
 
@@ -40,8 +40,28 @@ verified alarm image. If none is available, there is no preview. Viewing a
 still does not open RTSP or take a fresh picture; use **Capture picture** to
 update the separate Snapshot entity. A newer polled image can replace a
 pushed still only if it contains the target lens. Unindexed multi-lens pictures are not
-assigned by guessing. Original positional/stacked last-motion entities remain
-for compatibility. Missing image channels never display another lens.
+assigned by guessing.
+
+Last Motion keeps its existing entity IDs. For a push with channel or layout
+metadata, the SDK selects each view from the original response. Channel tags
+can arrive out of order; `jointChan` can confirm them or order an explicitly
+horizontal picture list. A lone untagged picture belongs only to the notified
+channel. An absent view or conflicting layout is not cached or retried by
+position. A change of source channel or layout invalidates a reused image URL,
+including invalid channel types such as booleans or floating-point values.
+
+The original Last Motion entity can use channel 0 when it is the only reported
+video channel, provided channel 1 has not been seen and no extra lens is
+registered. The entity ID does not change. Matching polls use the camera's
+time zone to compare local times with UTC or epoch push times. Image matching
+accepts IANA names and explicit SDK offsets such as `UTC+02:00`, `+0200` or
+integer hours, minutes or seconds. Unknown zones never default to the HA
+host's clock. Intercom events still require an IANA zone for local times.
+A stale poll does not erase the latest push layout; a newer alarm supersedes it.
+
+Polls without matching alarm metadata keep the SDK's legacy selection, including
+stacked JPEG splitting with native TurboJPEG. The integration does not guess
+unequal crop heights or issue extra alarm-history requests.
 
 Concurrent lens viewers share download and SDK batch decoding. Successful stills
 are reused until URL, source generation or key changes; stale results cannot

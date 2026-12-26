@@ -14,6 +14,7 @@ from pyezvizapi.exceptions import (
 )
 from pyezvizapi.mqtt import MQTTClient
 from pyezvizapi.push.longlink.codec import AuthenticationRejected
+from pyezvizapi.push.notifications import summarize_notification
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -33,6 +34,33 @@ _AUTH_FATAL_MESSAGES = {
     "Channel-99 session expired; reauthentication required",
     "Channel-99 refresh rejected; reauthentication required",
 }
+
+
+# Only device-wide properties with observed status notifications. These are
+# readback hints, never values to merge into a snapshot or command inputs.
+_SWITCH_HINTS = frozenset(
+    {"switch_1", "switch_3", "switch_10", "switch_22", "switch_702"}
+)
+
+
+def _setting_serial(ext: dict) -> str | None:
+    """Select a camera for readback from an unqualified Channel-99 status."""
+    serial = ext.get("deviceSerial")
+    if (
+        not isinstance(serial, str)
+        or not serial
+        or ext.get("localIndex") != "0"
+        or "domain" in ext
+        or ext.get("version", "") not in ("", "v3")
+    ):
+        return None
+    key, value = ext.get("key"), ext.get("value")
+    if key == "defence_setting" and isinstance(value, dict):
+        status = value.get("status")
+        return serial if type(status) is int and status in (0, 1) else None
+    if isinstance(key, str) and key in _SWITCH_HINTS and isinstance(value, bool):
+        return serial
+    return None
 
 
 class EzvizMqttHandler:
@@ -286,17 +314,30 @@ class EzvizMqttHandler:
             "fatal_failure_category": self._fatal_failure_category,
         }
 
+    def _request_setting_refresh(self, serial: str) -> None:
+        """Recheck membership and shutdown on the HA loop, not the MQTT thread."""
+        if not self._stopping.is_set() and serial in (self._coordinator.data or {}):
+            self._coordinator.settings.request_status_refresh()
+
     def _on_message(self, event: dict) -> None:
         """Handle incoming MQTT push message (called from MQTT thread)."""
 
         if self._stopping.is_set() or not isinstance(event, dict):
             return
         ext = event.get("ext")
+        if not isinstance(ext, dict):
+            return
+        # Raw callbacks are delivered even when the SDK rejects attribution.
+        # Require a matching embedded identity before scheduling *any* HA work.
+        status = ext.get("x-type") == "devStatus"
+        serial = _setting_serial(ext) if status else ext.get("device_serial")
         if (
-            not isinstance(ext, dict)
-            or not isinstance(ext.get("device_serial"), str)
-            or not ext.get("device_serial")
+            not isinstance(serial, str)
+            or summarize_notification(event, target_serial=serial)["target"] != "match"
         ):
+            return
+        if status:
+            self._hass.loop.call_soon_threadsafe(self._request_setting_refresh, serial)
             return
         event = deepcopy(event)
 
@@ -304,7 +345,6 @@ class EzvizMqttHandler:
             """Handle incoming MQTT push message."""
             if self._stopping.is_set():
                 return
-            serial = event["ext"]["device_serial"]
             ha_device_id = None
 
             # Access device registry

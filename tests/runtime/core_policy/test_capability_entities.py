@@ -577,6 +577,43 @@ def test_outlet_recovery_uses_only_explicit_channel_one(
     assert switch._outlet_recovery_state(state) is expected
 
 
+async def test_outlet_recovery_discovery_requires_matching_ownership_and_opt_in(
+    hass: HomeAssistant,
+    account: EzvizDataUpdateCoordinator,
+    platforms: list[EntityPlatform],
+    producer: Producer,
+) -> None:
+    """Only register recovery for a proven owner, without enabling it or changing power."""
+    _, records, _ = producer
+    plug = records["PLUG01"]
+    plug["deviceInfos"]["supportExt"] = {"189": "1"}
+    plug["SWITCH"] = [
+        {"type": 14, "channelNo": 0, "enable": 1},
+        {"type": 600, "channelNo": 1, "enable": 0},
+    ]
+    plug["resourceInfos"] = [{"deviceSerial": "OTHER", "shareType": 1}]
+    await poll(hass, account)
+    await install(hass, account, platforms, "switch")
+    registry = er.async_get(hass)
+    assert registry.async_get_entity_id("switch", DOMAIN, RECOVERY_ID) is None
+
+    plug["resourceInfos"] = [{"deviceSerial": "PLUG01", "shareType": True}]
+    await poll(hass, account)
+    assert registry.async_get_entity_id("switch", DOMAIN, RECOVERY_ID) is None
+
+    plug["resourceInfos"] = [{"deviceSerial": "PLUG01", "shareType": 1}]
+    await poll(hass, account)
+    entity_id = registry.async_get_entity_id("switch", DOMAIN, RECOVERY_ID)
+    assert entity_id is not None
+    assert (
+        registry.async_get(entity_id).disabled_by
+        is er.RegistryEntryDisabler.INTEGRATION
+    )
+    assert hass.states.get(entity_id) is None
+    relay_id = registry.async_get_entity_id("switch", DOMAIN, "PLUG01_power")
+    assert hass.states.get(relay_id).state == "on"
+
+
 async def test_outlet_recovery_requires_ownership_through_pagelist_and_write_lock(
     hass: HomeAssistant,
     account: EzvizDataUpdateCoordinator,
@@ -621,16 +658,8 @@ async def test_outlet_recovery_requires_ownership_through_pagelist_and_write_loc
 
     state = account.device_state("PLUG01")
     assert isinstance(state, PlugState)
-    if "resourceInfos" not in state.values:
-        # The published SDK drops these rows; even otherwise valid telemetry
-        # cannot qualify a recovery switch or permit a write on that version.
-        recovery = switch.EzvizOutletRecovery(account, "PLUG01")
-        assert not recovery.available
-        with pytest.raises(HomeAssistantError, match="recovery is unavailable"):
-            await recovery.async_turn_on()
-        assert not sent
-        return
-
+    # SDK 3 must preserve ownership rows. Dropping them would otherwise make
+    # every plug look ineligible and silently skip the permitted write below.
     assert state.as_dict()["resourceInfos"] == [resource]
     # A different resource's owned row must not override a shared row.
     page["resourceInfos"].append({**resource, "resourceId": "two", "shareType": 1})
@@ -640,6 +669,12 @@ async def test_outlet_recovery_requires_ownership_through_pagelist_and_write_loc
     page["resourceInfos"] = []
     await poll(hass, account)
     assert registry.async_get_entity_id("switch", DOMAIN, RECOVERY_ID) is None
+    unproven = switch.EzvizOutletRecovery(account, "PLUG01")
+    assert not unproven.available
+    with pytest.raises(HomeAssistantError, match="recovery is unavailable"):
+        await unproven.async_turn_on()
+    assert not sent
+
     resource["shareType"] = "1"
     page["resourceInfos"] = [resource]
     entity_id = enable(hass, account, "switch", RECOVERY_ID)

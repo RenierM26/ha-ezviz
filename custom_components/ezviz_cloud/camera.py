@@ -15,8 +15,9 @@ from dataclasses import replace
 from functools import partial
 from io import BytesIO
 import logging
-from typing import Any, override
+from typing import Any, Protocol, cast, override
 from urllib.parse import quote, urlsplit
+from weakref import ref
 
 from PIL import Image
 from pyezvizapi.devices.channels import (
@@ -37,6 +38,7 @@ from homeassistant.components.camera import (
 from homeassistant.components.ffmpeg import get_ffmpeg_manager
 from homeassistant.components.stream import (
     CONF_USE_WALLCLOCK_AS_TIMESTAMPS,
+    DOMAIN as STREAM_DOMAIN,
     HLS_PROVIDER,
     Stream,
     create_stream,
@@ -54,7 +56,7 @@ from .channels import (
     channel_available,
     is_additional_camera_lens,
     lens_stream_path,
-    registered_lens_serials,
+    primary_video_channel,
     reported_lens_channels,
 )
 from .cloud_stream import CloudStreamRelay, CloudStreamRoute
@@ -85,6 +87,44 @@ STREAM_STOP_REASSERT_INTERVAL = 0.05
 CLOUD_RECORDING_STARTUP_TIMEOUT = 30
 # Core exports the output map, but not its recorder provider key.
 RECORDER_OUTPUT = "recorder"
+
+
+class _Recorder(Protocol):
+    """Recording operations on a Core stream output, not exported by stream."""
+
+    video_path: str
+
+    def prepend(self, segments: list[Any]) -> None:
+        """Prepend completed HLS segments without signaling a live frame."""
+
+    async def async_record(self) -> None:
+        """Write queued and live segments until the recording ends."""
+
+
+class _HlsTiming(Protocol):
+    """Current HLS segment duration used to calculate the lookback window."""
+
+    @property
+    def target_duration(self) -> float:
+        """Return the current HLS target duration in seconds."""
+
+
+async def _async_check_cloud_recording(stream: Stream, video_path: str) -> None:
+    """Validate like Core before claiming a recorder on the event loop."""
+    if not await stream.hass.async_add_executor_job(
+        stream.hass.config.is_allowed_path, video_path
+    ):
+        raise ServiceValidationError(
+            translation_domain=STREAM_DOMAIN,
+            translation_key="path_not_allowed",
+            translation_placeholders={"filename": video_path},
+        )
+    if current := stream.outputs().get(RECORDER_OUTPUT):
+        raise ServiceValidationError(
+            translation_domain=STREAM_DOMAIN,
+            translation_key="already_recording",
+            translation_placeholders={"filename": cast(_Recorder, current).video_path},
+        )
 
 
 def _preview_jpeg(body: bytes) -> bytes | None:
@@ -233,19 +273,14 @@ class EzvizCamera(EzvizEntity, Camera):
             return None
         if self._channel_key is None:
             numbers = reported_video_channel_numbers(self.data)
-            if 1 in numbers:
-                self._cloud_primary_seen = True
-                channel = 1
-            elif numbers == (0,) and not self._cloud_primary_seen:
-                # Channel 0 is provisional until we see lens 1 or know that
-                # the device already has a separately registered lens.
-                entry = self.coordinator.config_entry
-                if entry is not None and self._serial in registered_lens_serials(
-                    self.coordinator, entry
-                ):
-                    return None
-                channel = 0
-            else:
+            self._cloud_primary_seen |= 1 in numbers
+            channel = primary_video_channel(
+                self.coordinator,
+                self._serial,
+                numbers,
+                seen_one=self._cloud_primary_seen,
+            )
+            if channel is None:
                 return None
         else:
             try:
@@ -272,61 +307,76 @@ class EzvizCamera(EzvizEntity, Camera):
         ):
             output.idle_timer.start()
 
-    @staticmethod
-    def _wrap_cloud_recording(stream: Stream) -> None:
-        """Bound only record startup, including Core's separate HLS lookback wait."""
-        record = stream.async_record
+    def owns_active_stream(self, stream: Stream) -> bool:
+        """Return whether this camera can still admit work on this exact stream."""
+        return (
+            self.stream is stream
+            and not self._removed
+            and not self.coordinator.shutting_down
+        )
+
+    def _wrap_cloud_recording(self, stream: Stream) -> None:
+        """Bound startup without retaining a detached camera through Core."""
+        owner = ref(self)
 
         async def bounded_record(
             video_path: str, duration: int = 30, lookback: int = 5
         ) -> None:
-            if RECORDER_OUTPUT in stream.outputs():
-                # Preserve Core's already_recording error and the existing owner.
-                await record(video_path, duration, lookback)
-                return
+            await _async_check_cloud_recording(stream, video_path)
+            # The path check yields. Unload, reload or shutdown can detach this
+            # stream while the executor is running, even if the path is allowed.
+            target = owner()
+            if target is None or not target.owns_active_stream(stream):
+                raise HomeAssistantError("EZVIZ cloud stream is no longer active")
 
-            hls = stream.outputs().get(HLS_PROVIDER)
-            # Eager start captures the provider this call owns: Core installs
-            # it before its first await, and raises synchronously on invalid paths.
-            recording = asyncio.create_task(
-                record(video_path, duration, lookback), eager_start=True
-            )
-            recorder = stream.outputs().get(RECORDER_OUTPUT)
-            if recorder is None:
-                await recording
-                return
-
+            provider = stream.add_provider(RECORDER_OUTPUT, timeout=duration)
+            recorder = cast(_Recorder, provider)
+            recorder.video_path = video_path
             deadline = asyncio.timeout(CLOUD_RECORDING_STARTUP_TIMEOUT)
-
-            async def wait_for_startup() -> None:
-                # Subscribe before waiting for HLS. Lookback is prepended to
-                # the recorder queue without signaling a fresh segment.
-                fresh_segment = asyncio.create_task(recorder.recv(), eager_start=True)
-                try:
-                    if hls is not None:
-                        await hls.recv()
-                    if await fresh_segment and not deadline.expired():
-                        deadline.reschedule(None)
-                finally:
-                    fresh_segment.cancel()
-
             try:
+                # Preserve the bounded HLS window before live segments evict it.
+                hls = stream.outputs().get(HLS_PROVIDER)
+                history = hls.get_segments().copy() if hls is not None else None
                 async with deadline:
-                    startup = stream.hass.async_create_background_task(
-                        wait_for_startup(), "EZVIZ cloud recording startup"
+                    await stream.start()
+                    # recv() signals only future arrivals. The worker may have
+                    # already delivered a segment while start() was awaiting.
+                    if provider.last_segment is None:
+                        await provider.recv()
+
+                live = provider.get_segments()
+                if (
+                    not live
+                    or stream.outputs().get(RECORDER_OUTPUT) is not provider
+                    or not target.owns_active_stream(stream)
+                ):
+                    raise HomeAssistantError("EZVIZ cloud recording did not start")
+
+                if hls is not None and history is not None:
+                    # HLS-only callbacks queued before registration can land
+                    # after it. Stop at the FIRST live sequence, even if several
+                    # segments arrived together. The copy retains Core's maxlen.
+                    last = history[-1].sequence if history else -1
+                    first = live[0].sequence
+                    history.extend(
+                        segment
+                        for segment in hls.get_segments()
+                        if last < segment.sequence < first
                     )
-                    try:
-                        await recording
-                    finally:
-                        startup.cancel()
-            except (TimeoutError, asyncio.CancelledError) as err:
-                if stream.outputs().get(RECORDER_OUTPUT) is recorder:
-                    await stream.remove_provider(recorder)
-                if isinstance(err, TimeoutError) and deadline.expired():
-                    raise HomeAssistantError(
-                        "EZVIZ cloud recording did not start"
-                    ) from err
-                raise
+                    duration_s = cast(_HlsTiming, hls).target_duration
+                    count = int(lookback / duration_s) + 1
+                    recorder.prepend(list(history)[-count:])
+
+                # Core opens its temporary MP4 while writing lookback. Never
+                # start the writer until live data has ended the startup timeout.
+                await recorder.async_record()
+            except TimeoutError as err:
+                if not deadline.expired():
+                    raise
+                raise HomeAssistantError("EZVIZ cloud recording did not start") from err
+            finally:
+                if stream.outputs().get(RECORDER_OUTPUT) is provider:
+                    await stream.remove_provider(provider)
 
         # Core creates and registers the Stream; decorate only this cloud instance.
         stream.async_record = bounded_record  # type: ignore[method-assign, unused-ignore]

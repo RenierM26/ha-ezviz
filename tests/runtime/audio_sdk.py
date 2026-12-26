@@ -1,7 +1,6 @@
 """Test adapters for published SDK audio command contracts."""
 
 from collections.abc import Mapping
-from importlib.metadata import version
 import json
 from typing import Any
 from unittest.mock import MagicMock
@@ -24,8 +23,6 @@ def record_audio_commands(api: Any, command: MagicMock | None = None) -> None:
 
 
 def audio_wire_fields(kwargs: Mapping[str, Any]) -> Mapping[str, str]:
-    """Require the exact request encoding of the selected published SDK pin."""
-    expected = {"2.8.0": "data", "2.9.0": "params", "2.9.1": "params"}[version("pyezvizapi")]
-    other = "params" if expected == "data" else "data"
-    assert kwargs.get(other) is None
-    return kwargs[expected]
+    """SDK 3 sends audio writes as query parameters, never as form data."""
+    assert kwargs.get("data") is None
+    return kwargs["params"]

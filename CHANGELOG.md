@@ -9,17 +9,31 @@
 - **Breaking:** Existing camera Wi-Fi signal and SSID sensors report
   `unavailable` on Ethernet instead of stale wireless values. Update
   [automations that use those states](docs/capability-coverage.md#automation-compatibility).
-- Alarm, call and offline notification switches now require valid reported
-  state and refuse writes when unavailable. Offline notification `"0"` is off.
+- **Breaking:** Alarm, call and offline notification switches now require
+  valid reported state and refuse writes when unavailable. Offline
+  notification `"0"` is off.
 - Add an opt-in Human-activated light switch only for cameras reporting the
   matching mode and a known channel-1 state. Existing switch routes are unchanged.
+- Add opt-in outlet power-loss recovery for online plugs with explicit
+  ownership, capability 189 and unambiguous channel-1 readback. Enabling
+  recovery can restore power after an outage. The relay control is unchanged.
 
-- Gate opt-in outlet power-loss recovery on explicit ownership, capability and
-  unambiguous channel-1 readback. It stays hidden on SDK 2.9.1, which preserves
-  channel-specific switch observations but not plug ownership metadata. Existing
-  relay controls are unchanged. The SDK minimum remains 2.9.1 for this branch.
-- **Breaking:** The upcoming release requires Home Assistant 2026.11.3 or later.
-  Upgrade Home Assistant first or stay on EZVIZ 0.4.2.
+- Request an earlier account refresh after supported Channel-99 camera
+  setting reports. Device status messages are not alarms and no longer
+  reach `ezviz_push_event` through the legacy serial alias.
+
+- **Breaking:** Require Home Assistant 2026.12.3 and pyEzvizApi 3.0.0 or
+  newer. Upgrade Home Assistant first or stay on EZVIZ 0.4.2. Stacked JPEG
+  splitting now needs native TurboJPEG (see [setup](docs/setup.md)).
+- Ignore pushes with conflicting device identifiers before firing events,
+  updating motion or pictures, or requesting a settings refresh.
+- Select Last Motion pictures by channel and alarm layout when supplied;
+  retain the layout across stale polls and camera-local timestamps, including
+  fixed UTC offsets. Support confirmed channel-zero cameras and reject
+  mismatched or invalid layouts.
+- Wait for live video before opening a cloud recording so a startup timeout
+  leaves no temporary MP4. Include HLS segments queued during path checks
+  and do not restart a detached stream after a reload or shutdown.
 
 ## 0.4.2
 

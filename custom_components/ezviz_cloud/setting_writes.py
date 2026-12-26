@@ -87,6 +87,16 @@ class SettingWrites:
         await self.coordinator.async_execute_owned(operation)
 
     @callback
+    def request_status_refresh(self) -> None:
+        """Coalesce status hints without postponing a pending write readback."""
+        if self.coordinator.shutting_down or self._refresh_due:
+            return
+        self._refresh_due = self.coordinator.hass.loop.time() + REFRESH_DELAY
+        # An in-flight refresh schedules any trailing request in its finally.
+        if self._refresh_task is None:
+            self._schedule_refresh()
+
+    @callback
     def _schedule_refresh(self) -> None:
         if self._refresh_cancel:
             self._refresh_cancel()

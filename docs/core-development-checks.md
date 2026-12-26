@@ -1,6 +1,6 @@
 # Home Assistant Core development alignment
 
-The integration stays compatible with HA **2026.11.3+ / Python 3.14.2+**, while
+The integration stays compatible with HA **2026.12.3+ / Python 3.14.2+**, while
 checking the current Core development policy. First qualified against Core
 `462fe2cc3549abf05b91d00e205447b9521a5c75` (`2026.12.0.dev0`), Python 3.14.10,
 and the then-current published SDK `pyezvizapi==2.4.0`.
@@ -89,7 +89,7 @@ when adopting a new baseline, rather than weakening Core's configuration.
   other cached diagnostics when a getter fails, have local explained Ruff exceptions.
   They are not blanket disabled and are covered by failure/cancellation tests.
 - Stock hassfest's exact built-in/custom SDK conflict remains unresolved:
-  `pyezvizapi>=2.9.1` versus built-in `pyezvizapi==1.0.5.0` on older Core or `pyezvizapi==2.6.0` on Core dev. The wrapper visibly
+  `pyezvizapi>=3.0.0` versus built-in `pyezvizapi==1.0.5.0` on older Core or `pyezvizapi==2.6.0` on HA 2026.12.3 and Core dev. The wrapper visibly
   demotes only that conflict. This is not a claim of unmodified hassfest success,
   built-in/custom coexistence, upstream Core acceptance, or production deployment.
 
