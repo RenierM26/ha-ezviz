@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-- Keep the latest camera alarm, picture and motion state when an older
-  alarm arrives late. Raw push events and separate lens and intercom events
-  still follow their own delivery rules.
+- Protect camera alarm and motion state from delayed image pushes, even
+  without a lens number. Do not reject a camera-local alarm based on an
+  unrelated host clock. Replays with the same message ID and time can
+  add picture details without reactivating motion. Raw events, lens events
+  and intercom events keep their own delivery rules.
 - Add [push delivery diagnostics](docs/troubleshooting.md#push-delivery)
   and seven optional account-level sensors. These read local counters and
   connection state without polling devices.

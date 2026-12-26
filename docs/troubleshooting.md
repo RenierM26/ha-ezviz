@@ -49,10 +49,19 @@ not contact EZVIZ or change the camera poll interval.
   not HA's startup retries. Listener totals can reset on reload. A missing
   count is `unknown`, not zero.
 
-A late image alarm with a comparable, older timestamp does not roll back
-the camera's latest alarm or trigger motion again. It can still reach the
-raw event bus or update a different lens. Equal timestamps can add details;
-when times cannot be compared, arrival order still applies.
+An older image push does not roll back a newer camera alarm, even if
+the newer image has no lens number or layout. If the camera timezone is
+missing or unrecognized, a poll can show host time while a push shows
+camera time. HA does not order those two wall clocks against each other.
+It can still order pushes from the same camera and compare absolute times
+such as UTC timestamps or times with explicit offsets.
+
+Once a poll clears motion, a repeat of the same camera's message ID and
+timestamp can update picture details without triggering motion again.
+This check remembers the last 1,024 distinct motion triggers with a usable
+ID and timestamp per account entry, in memory only. A different ID at the
+same time can still trigger motion. Raw `ezviz_push_event` deliveries are
+not deduplicated; lens and intercom events are handled separately.
 
 ## Common symptoms
 
