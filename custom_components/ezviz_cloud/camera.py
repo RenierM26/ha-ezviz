@@ -93,16 +93,19 @@ class _Recorder(Protocol):
 
     video_path: str
 
-    def prepend(self, segments: list[Any]) -> None: ...
+    def prepend(self, segments: list[Any]) -> None:
+        """Prepend completed HLS segments without signaling a live frame."""
 
-    async def async_record(self) -> None: ...
+    async def async_record(self) -> None:
+        """Write queued and live segments until the recording ends."""
 
 
 class _HlsTiming(Protocol):
     """Current HLS segment duration used to calculate the lookback window."""
 
     @property
-    def target_duration(self) -> float: ...
+    def target_duration(self) -> float:
+        """Return the current HLS target duration in seconds."""
 
 
 async def _async_check_cloud_recording(stream: Stream, video_path: str) -> None:
