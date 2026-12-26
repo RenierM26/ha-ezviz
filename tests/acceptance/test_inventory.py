@@ -139,11 +139,11 @@ async def test_mixed_inventory_all_platforms_and_stable_camera_identity(hass, cl
     assert not binary[0].entity_registry_enabled_default
     assert [e.unique_id for e in entities if isinstance(e, EzvizInventoryLight)] == ["LIGHT1_power"]
     assert [e.unique_id for e in entities if isinstance(e, EzvizInventoryPlug)] == ["PLUG01_power"]
-    # No raw NODISTURB observations or saved IDs: neither push control exists.
-    assert not {"CAM001_push_notify_alarm", "CAM001_push_notify_call"}.intersection(
+    # No raw NODISTURB or offlineNotify: no speculative notification switches.
+    assert not {"CAM001_push_notify_alarm", "CAM001_push_notify_call", "CAM001_offline_notify"}.intersection(
         e.unique_id for e in entities
     )
-    assert {e.unique_id for e in entities if not e.available} == {"CAM001_offline_notify"}
+    assert all(e.available for e in entities)
     for e in entities:
         assert e.device_info.identifiers == {(DOMAIN, e._serial)}
 

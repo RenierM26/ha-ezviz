@@ -2,7 +2,9 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from functools import partial
+import logging
 import math
 from typing import Any, cast, override
 
@@ -25,12 +27,18 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
+from homeassistant.helpers.update_coordinator import (
+    CoordinatorEntity,
+    DataUpdateCoordinator,
+    UpdateFailed,
+)
 
 from .const import DOMAIN
 from .coordinator import EzvizDataUpdateCoordinator
 from .entity import EzvizEntity, EzvizInventoryEntity
 from .inventory import async_add_camera_inventory_entities, async_add_inventory_entities
 from .migration import migrate_unique_ids_with_coordinator
+from .mqtt import PUSH_COUNTERS, EzvizMqttHandler
 from .runtime import EzvizConfigEntry
 from .utility import (
     network_type_value,
@@ -40,6 +48,87 @@ from .utility import (
 )
 
 PARALLEL_UPDATES = 1
+_LOGGER = logging.getLogger(__name__)
+
+_PUSH_STATES = (
+    "idle",
+    "starting",
+    "connecting",
+    "connected",
+    "retry_wait",
+    "stopping",
+    "stopped",
+    "fatal",
+    "disconnected",
+)
+
+_PUSH_SENSORS = (
+    SensorEntityDescription(
+        key="push_connection",
+        translation_key="push_connection",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(_PUSH_STATES),
+    ),
+    SensorEntityDescription(
+        key="push_last_notification",
+        translation_key="push_last_notification",
+        device_class=SensorDeviceClass.TIMESTAMP,
+    ),
+    *(
+        SensorEntityDescription(key=f"push_{key}", translation_key=f"push_{key}")
+        for key in (*PUSH_COUNTERS, "reconnect_attempts")
+    ),
+)
+
+type PushValues = dict[str, datetime | str | int | None]
+
+
+async def _async_push_values(push: EzvizMqttHandler) -> PushValues:
+    """Sample listener totals, not device telemetry or SDK session details."""
+    try:
+        report = await push.async_read_health()
+    except Exception:  # noqa: BLE001 - Optional diagnostics must not leak errors or restart push.
+        raise UpdateFailed("EZVIZ push diagnostics unavailable") from None
+    state = report.get("state")
+    if state == "unavailable":
+        state = "disconnected"
+    attempts = report.get("attempts")
+    delivery = report.get("delivery", {})
+    return {
+        "push_connection": state if state in _PUSH_STATES else None,
+        "push_last_notification": push.last_notification,
+        "push_reconnect_attempts": max(0, attempts - 1)
+        if attempts is not None
+        else None,
+        **{f"push_{key}": delivery.get(key) for key in PUSH_COUNTERS},
+    }
+
+
+class EzvizPushSensor(
+    CoordinatorEntity[DataUpdateCoordinator[PushValues]], SensorEntity
+):
+    """An opt-in, entry-wide metric, independent of camera availability."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(
+        self,
+        coordinator: DataUpdateCoordinator[PushValues],
+        entry_id: str,
+        description: SensorEntityDescription,
+    ) -> None:
+        """Use the account entry, never a camera serial or login name."""
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._attr_unique_id = f"{entry_id}_{description.key}"
+
+    @property
+    @override
+    def native_value(self) -> datetime | str | int | None:
+        """Return only the last in-memory sample."""
+        return self.coordinator.data.get(self.entity_description.key)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -302,6 +391,23 @@ async def async_setup_entry(
         platform_domain="sensor",
         allowed_keys=tuple(desc.key for desc in (*SENSORS, *NETWORK_SENSORS)),
     )
+
+    if (push := getattr(entry.runtime_data, "push", None)) is not None:
+        # HA schedules the local read only while a metric has a listener. Never
+        # wait for push startup (which follows platform setup) or poll devices.
+        health: DataUpdateCoordinator[PushValues] = DataUpdateCoordinator(
+            hass,
+            _LOGGER,
+            name="EZVIZ push diagnostics",
+            config_entry=entry,
+            update_interval=timedelta(seconds=15),
+            update_method=partial(_async_push_values, push),
+            always_update=False,
+        )
+        health.async_set_updated_data({})
+        async_add_entities(
+            EzvizPushSensor(health, entry.entry_id, desc) for desc in _PUSH_SENSORS
+        )
 
     # A reload can fall between observations. Restore this entry's sensor IDs,
     # not their old readings, and still require evidence for first discovery.

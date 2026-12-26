@@ -129,6 +129,16 @@ def _comparable(first: datetime | None, second: datetime | None) -> bool:
     )
 
 
+def _older(stamp: datetime | None, previous: datetime | None) -> bool:
+    """Only order two known times on the same timeline; equal times can enrich."""
+    return (
+        stamp is not None
+        and previous is not None
+        and _comparable(stamp, previous)
+        and stamp < previous
+    )
+
+
 class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     """Class to manage fetching EZVIZ data."""
 
@@ -514,15 +524,9 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
             zone = self._image_zones.get(serial)
             source_time = _image_time(notification.source_time, zone)
             previous_time = previous.source_time if previous is not None else None
-            older = (
-                source_time is not None
-                and previous_time is not None
-                and _comparable(source_time, previous_time)
-                and source_time < previous_time
-            )
             if (
                 notification.image_url is not None
-                and not older
+                and not _older(source_time, previous_time)
                 and (
                     not already_seen
                     or previous is None
@@ -553,22 +557,36 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
         intercom_event = self.intercom_events.push(mqtt_data)
         if not ext.get("image"):
             return
-        picture = AlarmPicture.from_push(ext)
-        stamp = _image_time(ext.get("time"), self._image_zones.get(serial))
+        # Raw, intercom and per-lens occurrences are independent of the latest
+        # device alarm. A different lens can have a new event for that lens
+        # even when the device has already reported a newer alarm elsewhere.
+        zone = self._image_zones.get(serial)
+        stamp = _image_time(ext.get("time"), zone)
         previous_push = self._motion_pushes.get(serial)
-        if (
-            previous_push is None
-            or previous_push.source_time is None
-            or stamp is None
-            or not _comparable(stamp, previous_push.source_time)
-            or stamp >= previous_push.source_time
+        if previous_push is not None and _older(stamp, previous_push.source_time):
+            return
+        picture = AlarmPicture.from_push(ext)
+        current = self.data[serial]
+        # A legacy picture-only row can receive lens layout metadata without
+        # an alarm on either side. Never use that fallback for an actual alarm,
+        # even if the incoming message lacks both its ID and its type.
+        if _older(stamp, _image_time(current.get("last_alarm_time"), zone)) and (
+            "Motion_Trigger" in current
+            or current.get("last_alarm_type_code") is not None
+            or current.get("last_alarm_type_name") is not None
+            or ext.get("msgId")
+            or ext.get("alert_type_code") is not None
+            or mqtt_data.get("alert")
+            or picture is None
+            or picture.customer_info is None
         ):
-            if picture is None:
-                self._motion_pushes.pop(serial, None)
-            else:
-                self._motion_pushes[serial] = MotionSource(
-                    ext["image"], stamp, deepcopy(picture)
-                )
+            return
+        if picture is None:
+            self._motion_pushes.pop(serial, None)
+        else:
+            self._motion_pushes[serial] = MotionSource(
+                ext["image"], stamp, deepcopy(picture)
+            )
         changes = {
             "last_alarm_type_code": ext.get("alert_type_code"),
             "last_alarm_time": ext.get("time"),

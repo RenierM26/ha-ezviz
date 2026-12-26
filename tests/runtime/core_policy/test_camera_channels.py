@@ -22,6 +22,7 @@ from custom_components.ezviz_cloud import (
     image,
     light,
     media_source as media,
+    mqtt,
     sensor,
     switch,
     views,
@@ -2353,5 +2354,135 @@ async def test_osd_enables_with_inventory_only(
         assert on.url.endswith("/CAM001/1/osd")
         assert on.body == "osd=Test+Camera"
         assert off.body == "osd="
+    finally:
+        await coordinator.async_close()
+
+
+async def test_replayed_push_cannot_rewind_device_alarm(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Order camera state by source time without dropping raw or distinct lens events."""
+    coordinator, _, sent = dual(hass, monkeypatch)
+    entry = coordinator.config_entry
+    assert entry is not None
+    handler = mqtt.EzvizMqttHandler(hass, coordinator.ezviz_client, entry.entry_id)
+    handler._coordinator = coordinator
+    lens = event.EzvizChannelNotification(
+        coordinator, "CAM001", camera_channels(coordinator.data["CAM001"])[0]
+    )
+    platforms = [await add(hass, lens, "event")]
+    registry = er.async_get(hass)
+    raw: list[str] = []
+    remove = hass.bus.async_listen(
+        "ezviz_push_event", lambda evt: raw.append(evt.data["ext"]["msgId"])
+    )
+    sensors = {}
+    for description in sensor.SENSORS:
+        if description.key not in {"last_alarm_time", "last_alarm_type_code"}:
+            continue
+        entity = sensor.EzvizSensor(coordinator, "CAM001", description)
+        registry.async_get_or_create(
+            "sensor", DOMAIN, entity.unique_id, config_entry=entry
+        )
+        platforms.append(await add(hass, entity, "sensor"))
+        sensors[description.key] = entity.entity_id
+
+    async def push(identity: str, second: int, code: int) -> None:
+        await hass.async_add_executor_job(
+            handler._on_message,
+            {
+                "alert": identity,
+                "ext": {
+                    "device_serial": "CAM001",
+                    "channel_type": 1,
+                    "channel_no": 1,
+                    "msgId": identity,
+                    "time": f"2026-11-08T13:00:{second:02}+00:00",
+                    "image": f"https://images.example.invalid/{identity}",
+                    "alert_type_code": code,
+                },
+            },
+        )
+        await hass.async_block_till_done()
+
+    try:
+        await push("first", 10, 10002)
+        await push("newer", 20, 10120)
+        latest = hass.states.get(lens.entity_id)
+        assert latest.attributes["code"] == 10120
+        await push("first", 10, 10002)
+        assert hass.states.get(lens.entity_id) == latest
+        assert hass.states.get(sensors["last_alarm_type_code"]).state == "10120"
+        await push("late", 15, 10002)
+        assert hass.states.get(lens.entity_id).attributes["code"] == 10002
+        assert (
+            hass.states.get(sensors["last_alarm_time"]).state
+            == "2026-11-08T13:00:20+00:00"
+        )
+        assert hass.states.get(sensors["last_alarm_type_code"]).state == "10120"
+        row = coordinator.data["CAM001"]
+        assert row["last_alarm_type_name"] == "newer"
+        assert (
+            row["last_alarm_pic"]
+            == coordinator.last_motion_source("CAM001").url
+            == "https://images.example.invalid/newer"
+        )
+        assert (
+            coordinator.channel_images["CAM001", "Video:1"].url == row["last_alarm_pic"]
+        )
+        await push("next", 30, 10002)
+        assert hass.states.get(sensors["last_alarm_type_code"]).state == "10002"
+        assert raw == ["first", "newer", "first", "late", "next"]
+        assert not sent
+    finally:
+        remove()
+        for platform in platforms:
+            await platform.async_reset()
+        await coordinator.async_close()
+
+
+@pytest.mark.parametrize(
+    ("alarm", "polled_code"),
+    [
+        ({"msgId": "earlier", "alert_type_code": 10002}, None),
+        ({"msgId": "earlier"}, None),
+        ({"alert_type_code": 10002}, None),
+        ({"customerInfo": {"jointChan": [2, 1]}}, 10120),
+        ({}, 10120),
+        ({}, None),
+    ],
+)
+async def test_push_older_than_poll_preserves_camera_but_reaches_sibling_lens(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    alarm: dict[str, object],
+    polled_code: int | None,
+) -> None:
+    """A newer device alarm on one lens cannot suppress another lens's image."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+    row = coordinator.data["CAM001"]
+    row.update(
+        last_alarm_time="2026-11-08T12:00:00+00:00",
+        last_alarm_type_code=polled_code,
+        Motion_Trigger=False,
+    )
+    expected = row.copy()
+    try:
+        coordinator.merge_mqtt_update(
+            "CAM001",
+            {
+                "ext": {
+                    "channel_type": 1,
+                    "channel_no": 2,
+                    "time": "2026-11-08T13:59:59+02:00",
+                    "image": "https://images.example.invalid/earlier",
+                    **alarm,
+                }
+            },
+        )
+        assert coordinator.data["CAM001"] == expected
+        assert coordinator.channel_images["CAM001", "Video_1:2"].url.endswith(
+            "/earlier"
+        )
     finally:
         await coordinator.async_close()

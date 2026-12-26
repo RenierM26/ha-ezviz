@@ -172,7 +172,7 @@ async def test_diagnostics_are_cached_and_allowlisted(hass):
         }
     }
     sdk = SimpleNamespace(
-        get_push_diagnostics=lambda: {
+        get_push_diagnostics=lambda *, include_delivery: {
             "state": "online",
             "session": "PRIVATE_SESSION",
             "token": "PRIVATE_TOKEN",

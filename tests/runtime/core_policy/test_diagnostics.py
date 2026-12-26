@@ -391,7 +391,7 @@ async def test_unknown_and_future_freshness(
         pytest.param(None, id="released"),
         pytest.param(
             SimpleNamespace(
-                get_push_diagnostics=lambda: {
+                get_push_diagnostics=lambda *, include_delivery: {
                     "state": "fatal",
                     "token": "PRIVATE_TOKEN",
                     "push_state": {"secret": "PRIVATE_KEY"},
