@@ -11,9 +11,11 @@
   `unavailable` on Ethernet instead of stale wireless values. Otherwise,
   missing telemetry on a current online camera remains `unknown`. Update
   [automations that use those states](docs/capability-coverage.md#automation-compatibility).
-- **Breaking:** Alarm, call and offline notification switches now require
-  valid reported state and refuse writes when unavailable. Offline
-  notification `"0"` is off.
+- **Breaking:** [Alarm and call push switches](docs/capability-coverage.md#push-notification-switches)
+  appear only after the camera reports the matching setting, excluding
+  reported shared cameras. Calls require doorbell talk (101), not alarm
+  voice (7). Existing IDs are retained. All three notification switches
+  refuse writes without valid state; offline notification `"0"` is off.
 - Add an opt-in Human-activated light switch only for cameras reporting the
   matching mode and a known channel-1 state. Existing switch routes are unchanged.
 - Add opt-in outlet power-loss recovery for online plugs with explicit

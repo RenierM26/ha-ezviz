@@ -828,6 +828,179 @@ async def test_outlet_recovery_requires_ownership_through_pagelist_and_write_loc
 
 
 @pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (("push_notify_alarm", "alarmEnable"), ("push_notify_call", "callingEnable")),
+        (("push_notify_call", "callingEnable"), ("push_notify_alarm", "alarmEnable")),
+    ],
+)
+async def test_push_switches_require_independent_observations_and_survive_reload(
+    hass: HomeAssistant,
+    account: EzvizDataUpdateCoordinator,
+    platforms: list[EntityPlatform],
+    producer: Producer,
+    first: tuple[str, str],
+    second: tuple[str, str],
+) -> None:
+    """Discover each setting once, then restore its ID but not its old value."""
+    api, records, calls = producer
+    entry = account.config_entry
+    assert entry is not None
+    camera = records["CAM001"]
+    camera["deviceInfos"]["supportExt"] = {"7": "1", "101": "1"}
+    camera["NODISTURB"] = {"enable": 1, "alarmEnable": 2, "callingEnable": "false"}
+    registry = er.async_get(hass)
+
+    def lookup(key: str) -> str | None:
+        return registry.async_get_entity_id("switch", DOMAIN, f"CAM001_{key}")
+
+    await poll(hass, account)
+    platform = await install(hass, account, platforms, "switch")
+    assert lookup(first[0]) is None
+    assert lookup(second[0]) is None
+
+    camera["NODISTURB"] = {first[1]: 0}
+    await poll(hass, account)
+    first_id = lookup(first[0])
+    assert first_id is not None
+    assert hass.states.get(first_id).state == "on"
+    assert lookup(second[0]) is None
+    initial = platform.entities[first_id]
+
+    camera["NODISTURB"] = {second[1]: "1"}
+    await poll(hass, account)
+    second_id = lookup(second[0])
+    assert second_id is not None
+    assert hass.states.get(second_id).state == "off"
+    assert hass.states.get(first_id).state == "unavailable"
+    assert platform.entities[first_id] is initial
+    assert len(calls) == 3
+
+    await platform.async_reset()
+    await entry._async_process_on_unload(hass)
+    camera["NODISTURB"] = {"enable": 0}
+    camera["deviceInfos"]["supportExt"] = {}
+    reloaded = EzvizDataUpdateCoordinator(
+        hass, config_entry=entry, api=api, api_timeout=2
+    )
+    entry.runtime_data = SimpleNamespace(coordinator=reloaded)
+    try:
+        await poll(hass, reloaded)
+        restored = await install(hass, reloaded, platforms, "switch")
+        for entity_id in (first_id, second_id):
+            assert entity_id in restored.entities
+            assert hass.states.get(entity_id).state == "unavailable"
+
+        camera["deviceInfos"]["supportExt"] = {"101": 1}
+        camera["NODISTURB"] = {first[1]: 1, second[1]: 0}
+        await poll(hass, reloaded)
+        assert hass.states.get(first_id).state == "off"
+        assert hass.states.get(second_id).state == "on"
+        assert len(calls) == 5
+    finally:
+        await reloaded.async_close()
+
+
+@pytest.mark.parametrize(
+    "support",
+    [
+        {},
+        {"7": "1"},
+        {"191": "1"},
+        {"7": "1", "101": "0"},
+        {"101": 0},
+        {"101": -1},
+        {"101": True},
+        {"101": "1,0"},
+        {"101": "bad"},
+    ],
+)
+async def test_call_push_needs_doorbell_talk_not_alarm_voice(
+    hass: HomeAssistant,
+    account: EzvizDataUpdateCoordinator,
+    platforms: list[EntityPlatform],
+    producer: Producer,
+    support: dict[str, object],
+) -> None:
+    """Raw call defaults alone cannot establish support for the call control."""
+    _, records, _ = producer
+    camera = records["CAM001"]
+    camera["deviceInfos"]["supportExt"] = support
+    camera["NODISTURB"] = {"alarmEnable": 0, "callingEnable": 0}
+    await poll(hass, account)
+    await install(hass, account, platforms, "switch")
+    registry = er.async_get(hass)
+    alarm = registry.async_get_entity_id("switch", DOMAIN, "CAM001_push_notify_alarm")
+    assert hass.states.get(alarm).state == "on"
+    assert (
+        registry.async_get_entity_id("switch", DOMAIN, "CAM001_push_notify_call")
+        is None
+    )
+
+    camera["deviceInfos"]["supportExt"] = {"101": "1"}
+    await poll(hass, account)
+    call = registry.async_get_entity_id("switch", DOMAIN, "CAM001_push_notify_call")
+    assert hass.states.get(call).state == "on"
+    camera["deviceInfos"]["supportExt"] = support
+    await poll(hass, account)
+    assert hass.states.get(call).state == "unavailable"
+    assert hass.states.get(alarm).state == "on"
+
+
+async def test_push_switches_skip_shared_cameras_and_foreign_registry_rows(
+    hass: HomeAssistant,
+    account: EzvizDataUpdateCoordinator,
+    platforms: list[EntityPlatform],
+    producer: Producer,
+) -> None:
+    """Do not adopt another entry's IDs or create controls for a shared device."""
+    _, records, _ = producer
+    camera = records["CAM001"]
+    camera["deviceInfos"]["supportExt"] = {"101": 1}
+    camera["resourceInfos"] = [{"deviceSerial": "CAM001", "shareType": 2}]
+    camera["NODISTURB"] = {"alarmEnable": 1, "callingEnable": 0}
+    records["CAM002"] = deepcopy(camera)
+    records["CAM002"]["deviceInfos"]["deviceSerial"] = "CAM002"
+    records["CAM002"]["NODISTURB"] = {}
+    records["CAM002"]["resourceInfos"] = []
+    registry = er.async_get(hass)
+    other = entry_for(hass)
+    foreign = registry.async_get_or_create(
+        "switch", DOMAIN, "CAM002_push_notify_alarm", config_entry=other
+    )
+    await poll(hass, account)
+    platform = await install(hass, account, platforms, "switch")
+    assert foreign.entity_id not in platform.entities
+    assert registry.async_get(foreign.entity_id).config_entry_id == other.entry_id
+    for key in ("push_notify_alarm", "push_notify_call"):
+        assert registry.async_get_entity_id("switch", DOMAIN, f"CAM001_{key}") is None
+
+    camera["resourceInfos"] = [{"deviceSerial": "CAM001", "shareType": 1}]
+    records["CAM002"]["NODISTURB"] = {"alarmEnable": 0}
+    await poll(hass, account)
+    assert foreign.entity_id not in platform.entities
+    assert registry.async_get(foreign.entity_id).config_entry_id == other.entry_id
+    alarm = registry.async_get_entity_id("switch", DOMAIN, "CAM001_push_notify_alarm")
+    call = registry.async_get_entity_id("switch", DOMAIN, "CAM001_push_notify_call")
+    assert hass.states.get(alarm).state == "off"
+    assert hass.states.get(call).state == "on"
+    camera["resourceInfos"][0]["shareType"] = "2"
+    await poll(hass, account)
+    assert hass.states.get(alarm).state == "unavailable"
+    assert hass.states.get(call).state == "unavailable"
+
+
+@pytest.mark.parametrize(
+    ("category", "supported"),
+    [("IPC", True), ("BDoorBell", True), ("VideocallCamera", False)],
+)
+def test_call_push_category_gate(category: str, supported: bool) -> None:
+    """Check the app exclusion even for categories the SDK does not yet render."""
+    data = {"supportExt": {"101": "1"}, "device_category": category}
+    assert switch._supports_call_push(data) is supported
+
+
+@pytest.mark.parametrize(
     ("key", "section", "raw_key", "inverted", "route", "form_key"),
     [
         (
@@ -872,7 +1045,7 @@ async def test_legacy_notifications_require_valid_raw_observation_and_recheck_wr
     """Keep the legacy IDs/routes but never trust SDK compatibility booleans."""
     api, records, _ = producer
     camera = records["CAM001"]
-    camera["deviceInfos"]["supportExt"] = {"7": "1"}
+    camera["deviceInfos"]["supportExt"] = {"101": "1"}
     camera["NODISTURB"] = {"enable": 0}
     entity_id = enable(hass, account, "switch", f"CAM001_{key}")
     sent: list[tuple[str, str, object]] = []
@@ -927,3 +1100,19 @@ async def test_legacy_notifications_require_valid_raw_observation_and_recheck_wr
         await pending
     assert len(sent) == 2
     assert hass.states.get(entity_id).state == "unavailable"
+
+    if key == "push_notify_call":
+        camera[section][raw_key] = 0
+        await poll(hass, account)
+        assert hass.states.get(entity_id).state == "on"
+        queued.clear()
+        async with account.settings._write_lock:
+            pending = asyncio.create_task(ent.async_turn_off())
+            async with asyncio.timeout(2):
+                await queued.wait()
+                camera["deviceInfos"]["supportExt"] = {"7": "1", "101": "0"}
+                await account.async_refresh()
+        with pytest.raises(HomeAssistantError, match="setting is unavailable"):
+            await pending
+        assert len(sent) == 2
+        assert hass.states.get(entity_id).state == "unavailable"

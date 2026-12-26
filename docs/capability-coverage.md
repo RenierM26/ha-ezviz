@@ -46,11 +46,29 @@ also reads `unknown` without a usable SSID. IDs are unchanged. Review
 automations that compare the old value or use a numeric threshold: guard for
 a usable Wi-Fi state, or use the network type entity to detect Ethernet.
 
-Alarm, call and offline notification switches retain their entity IDs and
-controls, but are now `unavailable` when the corresponding raw setting is
-missing or invalid. Offline notification `"0"` reads as off. Review automations
-that relied on the previous fallback states and guard notification actions
-against unavailable settings.
+### Push notification switches
+
+The existing alarm and call switches can now appear on a later account poll.
+For first discovery the camera must be online, current and not reported as
+shared with the account. Each switch requires its own setting:
+
+| Switch | Required observation |
+| --- | --- |
+| Alarm push notification | `NODISTURB.alarmEnable`. Alarm sound and motion detection are separate controls. |
+| Call push notification | `NODISTURB.callingEnable` and a positive decimal `supportExt[101]` (doorbell talk). Alarm voice (`7`) alone does not qualify. The app excludes `VideocallCamera` from this control. |
+
+These are **Do Not Disturb** flags: `0` means notifications are on and `1`
+means off. Only booleans, integer 0/1 and the exact strings `"0"` and `"1"`
+are accepted. Neither the general `NODISTURB.enable` flag nor the other
+switch's value is a substitute.
+
+Reloading preserves existing switch IDs for the same config entry, even
+when the required data is missing. An existing switch becomes `unavailable`
+and rejects writes if its setting or eligibility is lost. A later valid
+poll restores it. Review automations that relied on fallback states and
+guard actions against unavailable switches. Offline notification remains
+a separate, non-inverted setting: `"0"` is off, and missing or invalid
+readings make it unavailable.
 
 ## What remains gated
 
@@ -63,6 +81,14 @@ against unavailable settings.
   account route or recovery path if a camera disconnects. Leave them unexposed.
 
 ## Evidence
+
+The Android 7.6.1 `RevisionSetting` bundle (7.0.0.22715275),
+`pages/reminders/appMessageReminder.js`, checks doorbell talk and sharing
+for the call control. Its alarm row also depends on the defence UI state;
+other screens use different prerequisites. The integration checks the
+reported alarm preference directly rather than treating a particular
+screen's visibility or armed state as a universal capability. The SDK
+write routes and payloads are unchanged.
 
 The Android 7.4.1.0421 and 7.6.1 light settings select switch 41 in mode 3,
 and the write goes to channel 1. See the SDK's

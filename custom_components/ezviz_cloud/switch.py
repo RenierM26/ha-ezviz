@@ -17,6 +17,7 @@ from pyezvizapi.devices.intercom import (
     label_light_value,
     set_label_light,
 )
+from pyezvizapi.devices.metadata import device_category
 from pyezvizapi.devices.observation import camera_switch_states, power_state
 from pyezvizapi.devices.snapshot import DeviceState, PlugState
 from pyezvizapi.exceptions import HTTPError, InvalidHost, PyEzvizError
@@ -34,9 +35,11 @@ from homeassistant.components.switch import (
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .const import DOMAIN
 from .coordinator import EzvizDataUpdateCoordinator, LocalRtspCoordinator
 from .credentials import camera_options
 from .entity import (
@@ -307,6 +310,23 @@ def _not_reported_shared(data: dict[str, Any]) -> bool:
         for row in resources
     )
     return not shared
+
+
+def _supports_call_push(data: dict[str, Any]) -> bool:
+    """Match the app's answer-call control, not its alarm sound capability."""
+    support = SupportExtView.from_camera_data(data).get(
+        str(SupportExt.SupportDoorbellTalk.value)
+    )
+    # Accept positive decimal capability codes, not partial parses or token lists.
+    code = str(support)
+    return (
+        code.isascii()
+        and code.isdecimal()
+        and not code.startswith("0")
+        and device_category(data, require_agreement=True)
+        not in (None, "VideocallCamera")
+        and _not_reported_shared(data)
+    )
 
 
 def _notification_observation(
@@ -596,25 +616,6 @@ _STATIC_SWITCHES: tuple[EzvizSwitchEntityDescription, ...] = (
         method=lambda client, serial, enable: client.set_video_enc(serial, enable),
     ),
     EzvizSwitchEntityDescription(
-        key="push_notify_alarm",
-        translation_key="push_notify_alarm",
-        observed_value_fn=lambda d: _notification_observation(
-            d, "NODISTURB", "alarmEnable", inverted=True
-        ),
-        method=lambda client, serial, enable: client.do_not_disturb(serial, enable ^ 1),
-    ),
-    EzvizSwitchEntityDescription(
-        key="push_notify_call",
-        translation_key="push_notify_call",
-        supported_ext_key=str(SupportExt.SupportAlarmVoice.value),
-        observed_value_fn=lambda d: _notification_observation(
-            d, "NODISTURB", "callingEnable", inverted=True
-        ),
-        method=lambda client, serial, enable: client.set_answer_call(
-            serial, enable ^ 1
-        ),
-    ),
-    EzvizSwitchEntityDescription(
         key="offline_notify",
         translation_key="offline_notify",
         observed_value_fn=lambda d: _notification_observation(
@@ -688,6 +689,29 @@ INTELLIGENT_APP_DESCRIPTIONS: tuple[EzvizSwitchEntityDescription, ...] = tuple(
 )
 
 
+_PUSH_SWITCHES = (
+    EzvizSwitchEntityDescription(
+        key="push_notify_alarm",
+        translation_key="push_notify_alarm",
+        is_supported_fn=_not_reported_shared,
+        observed_value_fn=lambda d: _notification_observation(
+            d, "NODISTURB", "alarmEnable", inverted=True
+        ),
+        method=lambda client, serial, enable: client.do_not_disturb(serial, enable ^ 1),
+    ),
+    EzvizSwitchEntityDescription(
+        key="push_notify_call",
+        translation_key="push_notify_call",
+        is_supported_fn=_supports_call_push,
+        observed_value_fn=lambda d: _notification_observation(
+            d, "NODISTURB", "callingEnable", inverted=True
+        ),
+        method=lambda client, serial, enable: client.set_answer_call(
+            serial, enable ^ 1
+        ),
+    ),
+)
+
 _HUMAN_ACTIVATED_LIGHT = EzvizSwitchEntityDescription(
     key="DEVICE_HUMAN_RELATE_LIGHT",
     translation_key="human_activated_light",
@@ -696,7 +720,7 @@ _HUMAN_ACTIVATED_LIGHT = EzvizSwitchEntityDescription(
     channel_switch=DeviceSwitchType.DEVICE_HUMAN_RELATE_LIGHT,
 )
 _SETUP_SWITCHES = _STATIC_SWITCHES + INTELLIGENT_APP_DESCRIPTIONS
-SWITCHES = (*_SETUP_SWITCHES, _HUMAN_ACTIVATED_LIGHT)
+SWITCHES = (*_SETUP_SWITCHES, *_PUSH_SWITCHES, _HUMAN_ACTIVATED_LIGHT)
 
 
 async def async_setup_entry(
@@ -728,6 +752,36 @@ async def async_setup_entry(
             EzvizSwitch(coordinator, serial, desc)
             for desc in _SETUP_SWITCHES
             if _is_desc_supported(camera_data, desc, states)
+        )
+
+    registry = er.async_get(hass)
+
+    def push_switch(
+        serial: str,
+        _data: dict[str, Any],
+        existing: EzvizSwitch | None,
+        *,
+        description: EzvizSwitchEntityDescription,
+    ) -> EzvizSwitch | None:
+        """Discover a usable setting or restore only this entry's saved ID."""
+        if existing is not None or not coordinator.device_is_current(serial):
+            return None
+        entity_id = registry.async_get_entity_id(
+            "switch", DOMAIN, f"{serial}_{description.key}"
+        )
+        if entity_id is not None:
+            saved = registry.async_get(entity_id)
+            if saved is None or saved.config_entry_id != entry.entry_id:
+                return None
+        entity = EzvizSwitch(coordinator, serial, description)
+        return entity if entity_id is not None or entity.available else None
+
+    for description in _PUSH_SWITCHES:
+        async_add_camera_inventory_entities(
+            coordinator,
+            entry,
+            async_add_entities,
+            partial(push_switch, description=description),
         )
 
     def human_light(
