@@ -763,7 +763,7 @@ async def async_setup_entry(
         *,
         description: EzvizSwitchEntityDescription,
     ) -> EzvizSwitch | None:
-        """Discover a usable setting or restore only this entry's saved ID."""
+        """Leave saved IDs unclaimed and removable until the switch is usable."""
         if existing is not None or not coordinator.device_is_current(serial):
             return None
         entity_id = registry.async_get_entity_id(
@@ -774,7 +774,7 @@ async def async_setup_entry(
             if saved is None or saved.config_entry_id != entry.entry_id:
                 return None
         entity = EzvizSwitch(coordinator, serial, description)
-        return entity if entity_id is not None or entity.available else None
+        return entity if entity.available else None
 
     for description in _PUSH_SWITCHES:
         async_add_camera_inventory_entities(

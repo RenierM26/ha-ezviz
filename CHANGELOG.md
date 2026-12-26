@@ -14,8 +14,10 @@
 - **Breaking:** [Alarm and call push switches](docs/capability-coverage.md#push-notification-switches)
   appear only after the camera reports the matching setting, excluding
   reported shared cameras. Calls require doorbell talk (101), not alarm
-  voice (7). Existing IDs are retained. All three notification switches
-  refuse writes without valid state; offline notification `"0"` is off.
+  voice (7). After startup or reload, unsupported saved switches can be
+  removed in Home Assistant. Kept IDs are reused if support returns. All
+  three notification switches refuse writes without valid state; offline
+  notification `"0"` is off.
 - Add an opt-in Human-activated light switch only for cameras reporting the
   matching mode and a known channel-1 state. Existing switch routes are unchanged.
 - Add opt-in outlet power-loss recovery for online plugs with explicit

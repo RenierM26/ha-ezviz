@@ -22,6 +22,7 @@ from homeassistant import loader
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.components.switch.const import DATA_COMPONENT
 from homeassistant.components.switch.services import async_setup_services
+from homeassistant.const import EVENT_HOMEASSISTANT_START, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -842,7 +843,7 @@ async def test_push_switches_require_independent_observations_and_survive_reload
     first: tuple[str, str],
     second: tuple[str, str],
 ) -> None:
-    """Discover each setting once, then restore its ID but not its old value."""
+    """After reload, only reclaim saved IDs when their settings return."""
     api, records, calls = producer
     entry = account.config_entry
     assert entry is not None
@@ -873,6 +874,7 @@ async def test_push_switches_require_independent_observations_and_survive_reload
     assert second_id is not None
     assert hass.states.get(second_id).state == "off"
     assert hass.states.get(first_id).state == "unavailable"
+    assert EntityStateAttribute.RESTORED not in hass.states.get(first_id).attributes
     assert platform.entities[first_id] is initial
     assert len(calls) == 3
 
@@ -886,19 +888,64 @@ async def test_push_switches_require_independent_observations_and_survive_reload
     entry.runtime_data = SimpleNamespace(coordinator=reloaded)
     try:
         await poll(hass, reloaded)
-        restored = await install(hass, reloaded, platforms, "switch")
-        for entity_id in (first_id, second_id):
-            assert entity_id in restored.entities
-            assert hass.states.get(entity_id).state == "unavailable"
+        reloaded_platform = await install(hass, reloaded, platforms, "switch")
+        for key, entity_id in ((first[0], first_id), (second[0], second_id)):
+            assert lookup(key) == entity_id
+            assert entity_id not in reloaded_platform.entities
+            state = hass.states.get(entity_id)
+            assert state.state == "unavailable"
+            assert state.attributes[EntityStateAttribute.RESTORED] is True
 
         camera["deviceInfos"]["supportExt"] = {"101": 1}
         camera["NODISTURB"] = {first[1]: 1, second[1]: 0}
         await poll(hass, reloaded)
+        assert {first_id, second_id} <= reloaded_platform.entities.keys()
         assert hass.states.get(first_id).state == "off"
         assert hass.states.get(second_id).state == "on"
         assert len(calls) == 5
     finally:
         await reloaded.async_close()
+
+
+@pytest.mark.parametrize("key", ["push_notify_alarm", "push_notify_call"])
+async def test_unsupported_saved_push_switch_can_be_removed(
+    hass: HomeAssistant,
+    account: EzvizDataUpdateCoordinator,
+    platforms: list[EntityPlatform],
+    producer: Producer,
+    key: str,
+) -> None:
+    """Leave HA's removable placeholder alone until the camera qualifies."""
+    _, records, _ = producer
+    camera = records["CAM001"]
+    # The alarm setting is missing and the call setting lacks doorbell talk.
+    camera["NODISTURB"] = {"callingEnable": 0}
+    camera["deviceInfos"]["supportExt"] = {"7": "1"}
+    registry = er.async_get(hass)
+    unique_id = f"CAM001_{key}"
+    entity_id = enable(hass, account, "switch", unique_id)
+
+    await poll(hass, account)
+    platform = await install(hass, account, platforms, "switch")
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
+    await hass.async_block_till_done()
+    assert entity_id not in platform.entities
+    state = hass.states.get(entity_id)
+    assert state.state == "unavailable"
+    assert state.attributes[EntityStateAttribute.RESTORED] is True
+
+    registry.async_remove(entity_id)
+    await hass.async_block_till_done()
+    await poll(hass, account)
+    assert hass.states.get(entity_id) is None
+    assert registry.async_get_entity_id("switch", DOMAIN, unique_id) is None
+
+    camera["deviceInfos"]["supportExt"] = {"101": "1"}
+    camera["NODISTURB"]["alarmEnable"] = 0
+    await poll(hass, account)
+    discovered = registry.async_get_entity_id("switch", DOMAIN, unique_id)
+    assert discovered in platform.entities
+    assert hass.states.get(discovered).state == "on"
 
 
 @pytest.mark.parametrize(
@@ -1059,6 +1106,14 @@ async def test_legacy_notifications_require_valid_raw_observation_and_recheck_wr
     monkeypatch.setattr(api, "_request_json", request)
     await poll(hass, account)
     platform = await install(hass, account, platforms, "switch")
+    if key != "offline_notify":
+        # Saved push switches must qualify before testing loss of their setting.
+        assert entity_id not in platform.entities
+        camera[section][raw_key] = 0
+        await poll(hass, account)
+        assert hass.states.get(entity_id).state == "on"
+        del camera[section][raw_key]
+        await poll(hass, account)
     ent = platform.entities[entity_id]
     assert hass.states.get(entity_id).state == "unavailable"  # No raw key.
     for invalid in (None, 2, "false", 0.0, [0]):

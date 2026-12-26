@@ -48,9 +48,9 @@ a usable Wi-Fi state, or use the network type entity to detect Ethernet.
 
 ### Push notification switches
 
-The existing alarm and call switches can now appear on a later account poll.
-For first discovery the camera must be online, current and not reported as
-shared with the account. Each switch requires its own setting:
+At setup, after a reload and on later account polls, EZVIZ only adds an
+alarm or call switch if the camera is online, current and not reported as
+shared with the account. Even a saved switch needs its own setting:
 
 | Switch | Required observation |
 | --- | --- |
@@ -62,13 +62,19 @@ means off. Only booleans, integer 0/1 and the exact strings `"0"` and `"1"`
 are accepted. Neither the general `NODISTURB.enable` flag nor the other
 switch's value is a substitute.
 
-Reloading preserves existing switch IDs for the same config entry, even
-when the required data is missing. An existing switch becomes `unavailable`
-and rejects writes if its setting or eligibility is lost. A later valid
-poll restores it. Review automations that relied on fallback states and
-guard actions against unavailable switches. Offline notification remains
-a separate, non-inverted setting: `"0"` is off, and missing or invalid
-readings make it unavailable.
+If a saved switch doesn't qualify at startup or reload, EZVIZ leaves its
+registry entry alone. Home Assistant can show it as **Not provided**
+(`unavailable` with `restored: true`) and allow deletion under **Settings →
+Devices & services → Entities**. Nothing is deleted automatically. Check that
+the camera is online and review references in automations and dashboards
+before removing an old switch. A later qualifying poll can discover it again
+without a reload, reusing its ID if you kept the entry.
+
+If a switch loses its setting or eligibility **after** EZVIZ has added it,
+it stays loaded, reports `unavailable` and rejects writes until it qualifies
+again. Guard automation actions against unavailable switches. Offline
+notification remains a separate, non-inverted setting: `"0"` is off, and
+missing or invalid readings make it unavailable.
 
 ## What remains gated
 
