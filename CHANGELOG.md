@@ -12,9 +12,11 @@
 - Ignore pushes with conflicting device identifiers before firing events,
   updating motion or pictures, or requesting a settings refresh.
 - Select Last Motion pictures by channel and alarm layout when supplied;
-  never substitute another lens when the requested view is missing.
-- Keep the cloud recording startup timeout active when Home Assistant
-  checks the output path asynchronously. A stalled recording can be retried.
+  retain the layout across stale polls and camera-local timestamps. Support
+  confirmed channel-zero cameras and reject mismatched or invalid layouts.
+- Keep stalled cloud recordings retryable with a startup timeout.
+  Preserve HLS history received during path checks, and do not restart a
+  detached stream after a reload or shutdown.
 
 ## 0.4.2
 

@@ -66,6 +66,15 @@ class PushedChannelImage:
     poll_time: datetime | None
 
 
+@dataclass(frozen=True, slots=True)
+class MotionSource:
+    """A Last Motion URL and the selection metadata for this alarm only."""
+
+    url: str | None = field(repr=False)
+    source_time: datetime | None
+    picture: AlarmPicture | None = None
+
+
 def _image_time(value: object, zone: tzinfo | None) -> datetime | None:
     """Normalize ISO and epoch event times without guessing an unknown zone."""
     try:
@@ -130,6 +139,7 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
         )
         self.channel_images: dict[tuple[str, str], PushedChannelImage] = {}
         self._image_zones: dict[str, tzinfo] = {}
+        self._motion_pushes: dict[str, MotionSource] = {}
         self._channel_image_revision = 0
         self._channel_notification_ids: OrderedDict[tuple[str, str, str], None] = (
             OrderedDict()
@@ -176,6 +186,11 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
                 for serial, states in switch_states.items()
             }
             self._image_zones = zones
+            self._motion_pushes = {
+                serial: push
+                for serial, push in self._motion_pushes.items()
+                if serial in cameras
+            }
             valid_channels = {
                 (serial, channel.key)
                 for serial, data in cameras.items()
@@ -382,6 +397,25 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
         await self.hass.async_add_executor_job(self.ezviz_client.close_session)
         self._close_succeeded = True
 
+    def last_motion_source(self, serial: str) -> MotionSource:
+        """Match polls in camera time without losing a newer push to a stale poll."""
+        row = self.device_data(serial)
+        url = row.get("last_alarm_pic")
+        stamp = _image_time(row.get("last_alarm_time"), self._image_zones.get(serial))
+        pushed = self._motion_pushes.get(serial)
+        if pushed is not None:
+            previous = pushed.source_time
+            if (
+                stamp is not None
+                and previous is not None
+                and _comparable(stamp, previous)
+            ):
+                if stamp < previous or (stamp == previous and url == pushed.url):
+                    return pushed
+                if stamp > previous:
+                    del self._motion_pushes[serial]
+        return MotionSource(url, stamp, row.get("last_alarm_picture"))
+
     def channel_image_sources(
         self, serial: str, channel_key: str
     ) -> tuple[ChannelImageSource, ...]:
@@ -488,11 +522,27 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
         intercom_event = self.intercom_events.push(mqtt_data)
         if not ext.get("image"):
             return
+        picture = AlarmPicture.from_push(ext)
+        stamp = _image_time(ext.get("time"), self._image_zones.get(serial))
+        previous_push = self._motion_pushes.get(serial)
+        if (
+            previous_push is None
+            or previous_push.source_time is None
+            or stamp is None
+            or not _comparable(stamp, previous_push.source_time)
+            or stamp >= previous_push.source_time
+        ):
+            if picture is None:
+                self._motion_pushes.pop(serial, None)
+            else:
+                self._motion_pushes[serial] = MotionSource(
+                    ext["image"], stamp, deepcopy(picture)
+                )
         changes = {
             "last_alarm_type_code": ext.get("alert_type_code"),
             "last_alarm_time": ext.get("time"),
             "last_alarm_pic": ext.get("image"),
-            "last_alarm_picture": AlarmPicture.from_push(ext),
+            "last_alarm_picture": picture,
             "last_alarm_type_name": mqtt_data.get("alert"),
         }
         if (

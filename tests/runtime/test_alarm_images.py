@@ -1,16 +1,19 @@
 """SDK 3 alarm selection with real images, HA workers and synthetic transport."""
 
+from datetime import UTC, datetime
 from io import BytesIO
 import json
 from pathlib import Path
 from struct import pack
 from unittest.mock import AsyncMock, MagicMock
+from zoneinfo import ZoneInfo
 
 from PIL import Image
 import pytest
 
 from custom_components.ezviz_cloud import image
 from custom_components.ezviz_cloud.image import httpx
+from homeassistant.helpers import entity_registry as er
 
 from .test_hardening import entities
 
@@ -141,5 +144,116 @@ async def test_reordered_views_invalidate_cache_without_changing_url(hass, monke
             capture, "_fetch_url", AsyncMock(return_value=httpx.Response(200, content=one))
         )
         assert await capture.async_image() == one
+    finally:
+        await data.async_close()
+
+
+@pytest.mark.parametrize(
+    ("pushed", "stale"),
+    [
+        ("2026-11-08T10:00:00Z", False),
+        (1794132000000, False),
+        ("1794132000000", True),
+        ("2026-11-08 12:00:00", True),
+    ],
+)
+async def test_local_poll_keeps_latest_layout(hass, monkeypatch, pushed, stale):
+    """A local wall clock poll can confirm the push after an out-of-order poll."""
+    _, _, data, _, _, second = entities(hass, lens_total=2)
+    data._image_zones["CAM001"] = ZoneInfo("Africa/Johannesburg")
+    one, two = jpeg("red", 16), jpeg("blue", 24)
+    fetch = AsyncMock(return_value=httpx.Response(200, content=two + one))
+    monkeypatch.setattr(second, "_fetch_url", fetch)
+
+    def poll(stamp, url):
+        data.data["CAM001"] = {"last_alarm_pic": url, "last_alarm_time": stamp}
+        second._handle_coordinator_update()
+
+    try:
+        push(
+            data, "2", time=pushed, customerInfo={"image_layout": "horizontal", "jointChan": [2, 1]}
+        )
+        second._handle_coordinator_update()
+        url = second.image_url
+        assert await second.async_image() == two
+        if stale:
+            poll("2026-11-08 11:59:59", "https://images.example.invalid/old")
+        poll("2026-11-08 12:00:00", url)
+        assert await second.async_image() == two
+        assert second.image_last_updated == datetime(2026, 11, 8, 10, tzinfo=UTC)
+        fetch.assert_awaited_once()
+        # The same URL for a genuinely newer alarm must not inherit this order.
+        poll("2026-11-08 12:01:00", url)
+        assert await second.async_image() == one
+        assert fetch.await_count == 2
+    finally:
+        await data.async_close()
+
+
+@pytest.mark.parametrize("invalid", [True, 1.0])
+async def test_same_url_rejects_invalid_layout_types(hass, monkeypatch, invalid):
+    """A boolean or float is not an integer channel, even at the same URL/time."""
+    _, _, data, _, _, second = entities(hass, lens_total=2)
+    one, two = jpeg("red", 16), jpeg("blue", 24)
+    monkeypatch.setattr(
+        second, "_fetch_url", AsyncMock(return_value=httpx.Response(200, content=two + one))
+    )
+    try:
+        for order, expected in [([2, 1], two), ([2, invalid], None), ([2, 1], two)]:
+            push(data, "2", customerInfo={"image_layout": "horizontal", "jointChan": order})
+            second._handle_coordinator_update()
+            assert await second.async_image() == expected
+            if expected is None:
+                assert second._cached_image is None
+    finally:
+        await data.async_close()
+
+
+@pytest.mark.parametrize("envelope", [False, True])
+async def test_zero_only_last_motion_channel(hass, monkeypatch, envelope):
+    """Only a sole Video:0 may stand in for the original primary."""
+    _, _, data, _, _, primary = entities(hass)
+    zero = {"resourceIdentifier": "Video", "localIndex": 0}
+    one = {"resourceIdentifier": "Video_1", "localIndex": 1}
+    body = jpeg("green", 24)
+    response = tagged((0, body)) if envelope else body
+    monkeypatch.setattr(
+        primary, "_fetch_url", AsyncMock(return_value=httpx.Response(200, content=response))
+    )
+    try:
+        data.data["CAM001"]["resourceInfos"] = [zero]
+        push(data, "0")
+        primary._handle_coordinator_update()
+        assert await primary.async_image() == body
+        for rows in ([zero, one], [zero]):
+            # After channel 1 has been observed, even a temporary zero-only
+            # inventory must not reassign a different lens to the same entity.
+            data.data["CAM001"]["resourceInfos"] = rows
+            primary._handle_coordinator_update()
+            assert await primary.async_image() is None
+    finally:
+        await data.async_close()
+
+
+@pytest.mark.parametrize("case", ["other", "mixed", "registered", "wrong-source"])
+async def test_zero_is_not_a_primary_fallback(hass, monkeypatch, case):
+    """A secondary, ambiguous or mismatched channel cannot supply the primary."""
+    entry, _, data, _, _, primary = entities(hass)
+    rows = [{"resourceIdentifier": "Video", "localIndex": "0"}]
+    if case == "mixed":
+        rows.append({"resourceIdentifier": "Video_1", "localIndex": 2})
+    if case == "registered":
+        er.async_get(hass).async_get_or_create(
+            "camera", "ezviz_cloud", "CAM001_channel_Video:0", config_entry=entry
+        )
+    data.data["CAM001"]["resourceInfos"] = rows
+    body = tagged((1 if case == "other" else 0, jpeg("green", 24)))
+    monkeypatch.setattr(
+        primary, "_fetch_url", AsyncMock(return_value=httpx.Response(200, content=body))
+    )
+    try:
+        push(data, 1 if case == "wrong-source" else 0)
+        primary._handle_coordinator_update()
+        assert await primary.async_image() is None
     finally:
         await data.async_close()

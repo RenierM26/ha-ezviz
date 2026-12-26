@@ -3,16 +3,41 @@
 import base64
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import override
 
 from pyezvizapi.devices.images import decode_image_records, select_alarm_image
 
 
-@dataclass(frozen=True, slots=True)
+def _same_value(left: object, right: object) -> bool:
+    """Compare the JSON types the SDK validates, not Python's numeric aliases."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(
+            _same_value(value, right[key]) for key, value in left.items()
+        )
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(
+            _same_value(a, b) for a, b in zip(left, right, strict=True)
+        )
+    return left == right
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class AlarmPicture:
     """Only the SDK selection inputs for one picture, never the entire event."""
 
     channel: object
     customer_info: object = field(repr=False, default=None)
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        """Treat invalid channel types as a change even at a reused URL."""
+        return (
+            isinstance(other, AlarmPicture)
+            and _same_value(self.channel, other.channel)
+            and _same_value(self.customer_info, other.customer_info)
+        )
 
     @classmethod
     def from_push(cls, ext: Mapping[str, object]) -> AlarmPicture | None:
@@ -31,24 +56,23 @@ class AlarmPicture:
             return None
         return cls(ext.get("channel_no"), info)
 
-    def select(self, content: bytes, password: str | None, lens: int) -> bytes | None:
+    def select(
+        self, content: bytes, password: str | None, channel: int
+    ) -> bytes | None:
         """Decode the original response off-loop, without a positional retry."""
         records = decode_image_records(content, password, preserve_zero_channel=True)
-        # A single untagged image belongs only to its actual source. Never
-        # manufacture provenance by asking the SDK for a different lens.
-        if (
-            len(records) == 1
-            and records[0].channel_id is None
-            and (
-                type(self.channel) not in (int, str)
-                or self.channel not in (lens, str(lens))
-            )
+        # A single untagged view needs positive source attribution. Zero is
+        # only a provisional primary, never an alias for another push channel.
+        untagged = len(records) == 1 and records[0].channel_id is None
+        if (untagged or (channel == 0 and self.channel is not None)) and (
+            type(self.channel) not in (int, str)
+            or self.channel not in (channel, str(channel))
         ):
             return None
         return select_alarm_image(
             records,
             {
-                "channel": lens,
+                "channel": channel,
                 "ext": {"customerInfo": self.customer_info},
             },
         )

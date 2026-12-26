@@ -17,6 +17,7 @@ from io import BytesIO
 import logging
 from typing import Any, Protocol, cast, override
 from urllib.parse import quote, urlsplit
+from weakref import ref
 
 from PIL import Image
 from pyezvizapi.devices.channels import (
@@ -55,7 +56,7 @@ from .channels import (
     channel_available,
     is_additional_camera_lens,
     lens_stream_path,
-    registered_lens_serials,
+    primary_video_channel,
     reported_lens_channels,
 )
 from .cloud_stream import CloudStreamRelay, CloudStreamRoute
@@ -272,19 +273,14 @@ class EzvizCamera(EzvizEntity, Camera):
             return None
         if self._channel_key is None:
             numbers = reported_video_channel_numbers(self.data)
-            if 1 in numbers:
-                self._cloud_primary_seen = True
-                channel = 1
-            elif numbers == (0,) and not self._cloud_primary_seen:
-                # Channel 0 is provisional until we see lens 1 or know that
-                # the device already has a separately registered lens.
-                entry = self.coordinator.config_entry
-                if entry is not None and self._serial in registered_lens_serials(
-                    self.coordinator, entry
-                ):
-                    return None
-                channel = 0
-            else:
+            self._cloud_primary_seen |= 1 in numbers
+            channel = primary_video_channel(
+                self.coordinator,
+                self._serial,
+                numbers,
+                seen_one=self._cloud_primary_seen,
+            )
+            if channel is None:
                 return None
         else:
             try:
@@ -311,17 +307,31 @@ class EzvizCamera(EzvizEntity, Camera):
         ):
             output.idle_timer.start()
 
-    @staticmethod
-    def _wrap_cloud_recording(stream: Stream) -> None:
-        """Bound startup without assuming when Core's path validation yields."""
+    def owns_active_stream(self, stream: Stream) -> bool:
+        """Return whether this camera can still admit work on this exact stream."""
+        return (
+            self.stream is stream
+            and not self._removed
+            and not self.coordinator.shutting_down
+        )
+
+    def _wrap_cloud_recording(self, stream: Stream) -> None:
+        """Bound startup without retaining a detached camera through Core."""
+        owner = ref(self)
 
         async def bounded_record(
             video_path: str, duration: int = 30, lookback: int = 5
         ) -> None:
-            hls = stream.outputs().get(HLS_PROVIDER)
-            previous = hls.last_segment if hls else None
             await _async_check_cloud_recording(stream, video_path)
-            # No yield between checking for an existing owner and claiming ours.
+            # The path check yields. Unload, reload or shutdown can detach this
+            # stream while the executor is running, even if the path is allowed.
+            target = owner()
+            if target is None or not target.owns_active_stream(stream):
+                raise HomeAssistantError("EZVIZ cloud stream is no longer active")
+
+            # Register the recorder and snapshot HLS history in the same turn.
+            # A segment already in HLS predates this output, including the
+            # unfinished tail. Core keeps that tail until a live segment arrives.
             provider = stream.add_provider(RECORDER_OUTPUT, timeout=duration)
             recorder = cast(_Recorder, provider)
             recorder.video_path = video_path
@@ -334,34 +344,18 @@ class EzvizCamera(EzvizEntity, Camera):
 
             try:
                 async with deadline:
-                    await stream.start()
-                    # A segment may already have arrived during path validation.
-                    # Only use history from the same, still-attached HLS output.
-                    if hls is not None and stream.outputs().get(HLS_PROVIDER) is hls:
-                        if hls.last_segment is previous or hls.last_segment is None:
-                            await hls.recv()
-                    else:
-                        hls = None
+                    if (hls := stream.outputs().get(HLS_PROVIDER)) is not None:
+                        duration_s = cast(_HlsTiming, hls).target_duration
+                        count = int(lookback / duration_s) + 1
+                        recorder.prepend(list(hls.get_segments())[-count:])
 
-                    # Check for live data *before* prepending HLS history. Only
-                    # the first live segment transfers timing to Core's idle timer.
-                    startup = None
-                    if provider.last_segment is not None:
-                        deadline.reschedule(None)
-                    else:
-                        startup = asyncio.create_task(
-                            wait_for_startup(), eager_start=True
-                        )
+                    # Listen before start() can publish the first live segment.
+                    startup = asyncio.create_task(wait_for_startup(), eager_start=True)
                     try:
-                        if hls is not None:
-                            duration_s = cast(_HlsTiming, hls).target_duration
-                            count = int(lookback / duration_s) + 1
-                            # The HLS deque is bounded; omit the in-progress segment.
-                            recorder.prepend(list(hls.get_segments())[-count - 1 : -1])
+                        await stream.start()
                         await recorder.async_record()
                     finally:
-                        if startup is not None:
-                            startup.cancel()
+                        startup.cancel()
             except TimeoutError as err:
                 if not deadline.expired():
                     raise

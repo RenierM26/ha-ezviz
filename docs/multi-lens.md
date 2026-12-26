@@ -47,9 +47,16 @@ metadata, the SDK selects each view from the original response. Channel tags
 can arrive out of order; `jointChan` can confirm them or order an explicitly
 horizontal picture list. A lone untagged picture belongs only to the notified
 channel. An absent view or conflicting layout is not cached or retried by
-position. A change of source channel or layout invalidates a reused image URL.
+position. A change of source channel or layout invalidates a reused image URL,
+including invalid channel types such as booleans or floating-point values.
 
-Older polls without alarm metadata keep the SDK's legacy selection, including
+The original Last Motion entity can use channel 0 when it is the only reported
+video channel, provided channel 1 has not been seen and no extra lens is
+registered. The entity ID does not change. Matching polls use the camera's
+time zone to compare local times with UTC or epoch push times. A stale poll
+does not erase the latest push layout; a newer alarm supersedes it.
+
+Polls without matching alarm metadata keep the SDK's legacy selection, including
 stacked JPEG splitting with native TurboJPEG. The integration does not guess
 unequal crop heights or issue extra alarm-history requests.
 
