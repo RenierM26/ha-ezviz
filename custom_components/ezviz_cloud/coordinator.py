@@ -5,8 +5,9 @@ from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 import logging
+import re
 from secrets import token_urlsafe
 from time import monotonic
 from typing import TYPE_CHECKING, Any, override
@@ -73,6 +74,32 @@ class MotionSource:
     url: str | None = field(repr=False)
     source_time: datetime | None
     picture: AlarmPicture | None = None
+
+
+def _image_offset(value: object) -> tzinfo | None:
+    """Match SDK 3's explicit camera offsets, never its host-local fallback."""
+    if type(value) is int and abs(value) < 86_400:
+        # The SDK distinguishes hours, minutes and seconds by magnitude.
+        if abs(value) <= 14:
+            minutes = value * 60
+        elif abs(value) <= 1440:
+            minutes = value
+        else:
+            minutes = int(value / 60)
+    elif isinstance(value, str) and len(value) <= 128:
+        match = re.fullmatch(
+            r"(?:UTC|GMT)?([+-]?)([0-9]{1,2})(?::?([0-5][0-9]))?",
+            value.strip().upper(),
+        )
+        if match is None:
+            return None
+        sign, hours, minute = match.groups()
+        minutes = (int(hours) * 60 + int(minute or 0)) * (-1 if sign == "-" else 1)
+    else:
+        return None
+    if abs(minutes) >= 1440:
+        return None
+    return timezone(timedelta(minutes=minutes))
 
 
 def _image_time(value: object, zone: tzinfo | None) -> datetime | None:
@@ -175,9 +202,13 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
                 result = await asyncio.shield(self._poll_future)
             if self._closing:
                 raise UpdateFailed("EZVIZ coordinator is shutting down")
-            inventory, cameras, zones, switch_states = await self.async_execute(
-                _project_snapshot, result
-            )
+            (
+                inventory,
+                cameras,
+                zones,
+                image_zones,
+                switch_states,
+            ) = await self.async_execute(_project_snapshot, result)
             self.inventory_snapshot = result
             self.inventory_data = inventory
             self.camera_switch_states = switch_states
@@ -185,7 +216,7 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
                 serial: states.get(DeviceSwitchType.ALARM_LIGHT.value)
                 for serial, states in switch_states.items()
             }
-            self._image_zones = zones
+            self._image_zones = image_zones
             self._motion_pushes = {
                 serial: push
                 for serial, push in self._motion_pushes.items()
@@ -573,6 +604,7 @@ def _project_snapshot(
     dict[str, dict[str, Any]],
     dict[str, dict[str, Any]],
     dict[str, tzinfo],
+    dict[str, tzinfo],
     dict[str, dict[int, bool | None]],
 ]:
     """Thaw once off-loop, keeping SDK command adapters detached from inventory."""
@@ -583,7 +615,17 @@ def _project_snapshot(
     switch_states = {
         serial: camera_switch_states(data) for serial, data in cameras.items()
     }
-    return inventory, cameras, event_zones(inventory), switch_states
+    # Only image matching may use fixed offsets. Intercom event timestamps
+    # still require an authoritative IANA zone for naive local times.
+    zones = event_zones(inventory)
+    image_zones = zones.copy()
+    for serial, data in cameras.items():
+        if (
+            serial not in zones
+            and (offset := _image_offset(data.get("cam_timezone"))) is not None
+        ):
+            image_zones[serial] = offset
+    return inventory, cameras, zones, image_zones, switch_states
 
 
 def _retrieve_worker_error(future: asyncio.Future) -> None:

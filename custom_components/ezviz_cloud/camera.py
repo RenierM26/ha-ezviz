@@ -329,33 +329,47 @@ class EzvizCamera(EzvizEntity, Camera):
             if target is None or not target.owns_active_stream(stream):
                 raise HomeAssistantError("EZVIZ cloud stream is no longer active")
 
-            # Register the recorder and snapshot HLS history in the same turn.
-            # A segment already in HLS predates this output, including the
-            # unfinished tail. Core keeps that tail until a live segment arrives.
             provider = stream.add_provider(RECORDER_OUTPUT, timeout=duration)
             recorder = cast(_Recorder, provider)
             recorder.video_path = video_path
             deadline = asyncio.timeout(CLOUD_RECORDING_STARTUP_TIMEOUT)
-
-            async def wait_for_startup() -> None:
-                # A lookback prepend never signals a fresh recorder segment.
-                if await provider.recv() and not deadline.expired():
-                    deadline.reschedule(None)
-
             try:
+                # Preserve the bounded HLS window before live segments evict it.
+                hls = stream.outputs().get(HLS_PROVIDER)
+                history = hls.get_segments().copy() if hls is not None else None
                 async with deadline:
-                    if (hls := stream.outputs().get(HLS_PROVIDER)) is not None:
-                        duration_s = cast(_HlsTiming, hls).target_duration
-                        count = int(lookback / duration_s) + 1
-                        recorder.prepend(list(hls.get_segments())[-count:])
+                    await stream.start()
+                    # recv() signals only future arrivals. The worker may have
+                    # already delivered a segment while start() was awaiting.
+                    if provider.last_segment is None:
+                        await provider.recv()
 
-                    # Listen before start() can publish the first live segment.
-                    startup = asyncio.create_task(wait_for_startup(), eager_start=True)
-                    try:
-                        await stream.start()
-                        await recorder.async_record()
-                    finally:
-                        startup.cancel()
+                live = provider.get_segments()
+                if (
+                    not live
+                    or stream.outputs().get(RECORDER_OUTPUT) is not provider
+                    or not target.owns_active_stream(stream)
+                ):
+                    raise HomeAssistantError("EZVIZ cloud recording did not start")
+
+                if hls is not None and history is not None:
+                    # HLS-only callbacks queued before registration can land
+                    # after it. Stop at the FIRST live sequence, even if several
+                    # segments arrived together. The copy retains Core's maxlen.
+                    last = history[-1].sequence if history else -1
+                    first = live[0].sequence
+                    history.extend(
+                        segment
+                        for segment in hls.get_segments()
+                        if last < segment.sequence < first
+                    )
+                    duration_s = cast(_HlsTiming, hls).target_duration
+                    count = int(lookback / duration_s) + 1
+                    recorder.prepend(list(history)[-count:])
+
+                # Core opens its temporary MP4 while writing lookback. Never
+                # start the writer until live data has ended the startup timeout.
+                await recorder.async_record()
             except TimeoutError as err:
                 if not deadline.expired():
                     raise

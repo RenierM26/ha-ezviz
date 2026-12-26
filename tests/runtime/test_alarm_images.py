@@ -1,14 +1,15 @@
 """SDK 3 alarm selection with real images, HA workers and synthetic transport."""
 
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 import json
 from pathlib import Path
 from struct import pack
 from unittest.mock import AsyncMock, MagicMock
-from zoneinfo import ZoneInfo
 
 from PIL import Image
+from pyezvizapi.devices.snapshot import CameraState
 import pytest
 
 from custom_components.ezviz_cloud import image
@@ -148,28 +149,52 @@ async def test_reordered_views_invalidate_cache_without_changing_url(hass, monke
         await data.async_close()
 
 
+def camera_poll(api, data, zone):
+    """Project the reported zone through the real inventory refresh, not a test override."""
+    snapshot = data.inventory_snapshot
+    row = {**data.data["CAM001"], "cam_timezone": zone}
+
+    def poll(_options):
+        return replace(snapshot, devices={"CAM001": CameraState("CAM001", "camera", row)})
+
+    api.poll_devices = poll
+    return row
+
+
 @pytest.mark.parametrize(
-    ("pushed", "stale"),
+    ("zone", "minutes", "pushed", "stale"),
     [
-        ("2026-11-08T10:00:00Z", False),
-        (1794132000000, False),
-        ("1794132000000", True),
-        ("2026-11-08 12:00:00", True),
+        ("Africa/Johannesburg", 120, "2026-11-08T10:00:00Z", False),
+        ("Africa/Johannesburg", 120, 1794132000000, False),
+        ("Africa/Johannesburg", 120, "1794132000000", True),
+        ("Africa/Johannesburg", 120, "2026-11-08 12:00:00", True),
+        ("UTC+02:00", 120, "2026-11-08T10:00:00Z", True),
+        ("+0200", 120, "2026-11-08T10:00:00Z", False),
+        (2, 120, "2026-11-08T10:00:00Z", True),
+        (120, 120, 1794132000000, True),
+        (7200, 120, "1794132000000", False),
+        ("GMT-5", -300, "2026-11-08T10:00:00Z", False),
+        ("+0545", 345, 1794132000000, True),
+        (0, 0, "2026-11-08T10:00:00Z", False),
     ],
 )
-async def test_local_poll_keeps_latest_layout(hass, monkeypatch, pushed, stale):
+async def test_local_poll_keeps_latest_layout(hass, monkeypatch, zone, minutes, pushed, stale):
     """A local wall clock poll can confirm the push after an out-of-order poll."""
-    _, _, data, _, _, second = entities(hass, lens_total=2)
-    data._image_zones["CAM001"] = ZoneInfo("Africa/Johannesburg")
+    _, api, data, _, _, second = entities(hass, lens_total=2)
+    row = camera_poll(api, data, zone)
+    local = datetime(2026, 11, 8, 10) + timedelta(minutes=minutes)
     one, two = jpeg("red", 16), jpeg("blue", 24)
     fetch = AsyncMock(return_value=httpx.Response(200, content=two + one))
     monkeypatch.setattr(second, "_fetch_url", fetch)
 
-    def poll(stamp, url):
-        data.data["CAM001"] = {"last_alarm_pic": url, "last_alarm_time": stamp}
+    async def poll(stamp, url):
+        row.update(last_alarm_pic=url, last_alarm_time=stamp.isoformat(" "))
+        await data.async_refresh()
         second._handle_coordinator_update()
 
     try:
+        await data.async_refresh()
+        assert ("CAM001" in data.intercom_events._zones) == (zone == "Africa/Johannesburg")
         push(
             data, "2", time=pushed, customerInfo={"image_layout": "horizontal", "jointChan": [2, 1]}
         )
@@ -177,15 +202,32 @@ async def test_local_poll_keeps_latest_layout(hass, monkeypatch, pushed, stale):
         url = second.image_url
         assert await second.async_image() == two
         if stale:
-            poll("2026-11-08 11:59:59", "https://images.example.invalid/old")
-        poll("2026-11-08 12:00:00", url)
+            await poll(local - timedelta(seconds=1), "https://images.example.invalid/old")
+            assert await second.async_image() == two
+        await poll(local, url)
         assert await second.async_image() == two
         assert second.image_last_updated == datetime(2026, 11, 8, 10, tzinfo=UTC)
         fetch.assert_awaited_once()
         # The same URL for a genuinely newer alarm must not inherit this order.
-        poll("2026-11-08 12:01:00", url)
+        await poll(local + timedelta(minutes=1), url)
         assert await second.async_image() == one
         assert fetch.await_count == 2
+    finally:
+        await data.async_close()
+
+
+@pytest.mark.parametrize(
+    "zone", [True, 2.0, None, "not-a-zone", "UTC+24:00", "+0260", -1440, 86400]
+)
+async def test_unknown_camera_zone_does_not_assume_host_time(hass, zone):
+    """An unrecognized camera offset cannot make a naive poll comparable with UTC."""
+    _, api, data, _, _, _ = entities(hass)
+    row = camera_poll(api, data, zone)
+    row["last_alarm_time"] = "2026-11-08 12:00:00"
+    try:
+        await data.async_refresh()
+        assert data.last_motion_source("CAM001").source_time == datetime(2026, 11, 8, 12)
+        assert "CAM001" not in data.intercom_events._zones
     finally:
         await data.async_close()
 
