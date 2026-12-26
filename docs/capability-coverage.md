@@ -48,6 +48,10 @@ a usable Wi-Fi state, or use the network type entity to detect Ethernet.
 
 ### Push notification switches
 
+**Alarm push notification**, **Call push notification** and **Offline
+notification** appear under **Configuration** on the device page. Their
+entity IDs are unchanged.
+
 At setup, after a reload and on later account polls, EZVIZ only adds an
 alarm or call switch if the camera is online, current and not reported as
 shared with the account. Even a saved switch needs its own setting:

@@ -22,7 +22,11 @@ from homeassistant import loader
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.components.switch.const import DATA_COMPONENT
 from homeassistant.components.switch.services import async_setup_services
-from homeassistant.const import EVENT_HOMEASSISTANT_START, EntityStateAttribute
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_START,
+    EntityCategory,
+    EntityStateAttribute,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -1115,6 +1119,9 @@ async def test_legacy_notifications_require_valid_raw_observation_and_recheck_wr
         del camera[section][raw_key]
         await poll(hass, account)
     ent = platform.entities[entity_id]
+    assert (
+        er.async_get(hass).async_get(entity_id).entity_category is EntityCategory.CONFIG
+    )
     assert hass.states.get(entity_id).state == "unavailable"  # No raw key.
     for invalid in (None, 2, "false", 0.0, [0]):
         camera[section][raw_key] = invalid

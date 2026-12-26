@@ -618,6 +618,7 @@ _STATIC_SWITCHES: tuple[EzvizSwitchEntityDescription, ...] = (
     EzvizSwitchEntityDescription(
         key="offline_notify",
         translation_key="offline_notify",
+        entity_category=EntityCategory.CONFIG,
         observed_value_fn=lambda d: _notification_observation(
             d, "deviceInfos", "offlineNotify"
         ),
@@ -693,6 +694,7 @@ _PUSH_SWITCHES = (
     EzvizSwitchEntityDescription(
         key="push_notify_alarm",
         translation_key="push_notify_alarm",
+        entity_category=EntityCategory.CONFIG,
         is_supported_fn=_not_reported_shared,
         observed_value_fn=lambda d: _notification_observation(
             d, "NODISTURB", "alarmEnable", inverted=True
@@ -702,6 +704,7 @@ _PUSH_SWITCHES = (
     EzvizSwitchEntityDescription(
         key="push_notify_call",
         translation_key="push_notify_call",
+        entity_category=EntityCategory.CONFIG,
         is_supported_fn=_supports_call_push,
         observed_value_fn=lambda d: _notification_observation(
             d, "NODISTURB", "callingEnable", inverted=True
