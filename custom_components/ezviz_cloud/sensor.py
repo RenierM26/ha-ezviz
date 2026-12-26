@@ -24,14 +24,9 @@ from homeassistant.const import (
     UnitOfInformation,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, update_coordinator
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
-from homeassistant.helpers.update_coordinator import (
-    CoordinatorEntity,
-    DataUpdateCoordinator,
-    UpdateFailed,
-)
 
 from .const import DOMAIN
 from .coordinator import EzvizDataUpdateCoordinator
@@ -81,6 +76,7 @@ _PUSH_SENSORS = (
 )
 
 type PushValues = dict[str, datetime | str | int | None]
+type PushCoordinator = update_coordinator.DataUpdateCoordinator[PushValues]
 
 
 async def _async_push_values(push: EzvizMqttHandler) -> PushValues:
@@ -88,7 +84,9 @@ async def _async_push_values(push: EzvizMqttHandler) -> PushValues:
     try:
         report = await push.async_read_health()
     except Exception:  # noqa: BLE001 - Optional diagnostics must not leak errors or restart push.
-        raise UpdateFailed("EZVIZ push diagnostics unavailable") from None
+        raise update_coordinator.UpdateFailed(
+            "EZVIZ push diagnostics unavailable"
+        ) from None
     state = report.get("state")
     if state == "unavailable":
         state = "disconnected"
@@ -105,7 +103,7 @@ async def _async_push_values(push: EzvizMqttHandler) -> PushValues:
 
 
 class EzvizPushSensor(
-    CoordinatorEntity[DataUpdateCoordinator[PushValues]], SensorEntity
+    update_coordinator.CoordinatorEntity[PushCoordinator], SensorEntity
 ):
     """An opt-in, entry-wide metric, independent of camera availability."""
 
@@ -115,7 +113,7 @@ class EzvizPushSensor(
 
     def __init__(
         self,
-        coordinator: DataUpdateCoordinator[PushValues],
+        coordinator: PushCoordinator,
         entry_id: str,
         description: SensorEntityDescription,
     ) -> None:
@@ -395,7 +393,7 @@ async def async_setup_entry(
     if (push := getattr(entry.runtime_data, "push", None)) is not None:
         # HA schedules the local read only while a metric has a listener. Never
         # wait for push startup (which follows platform setup) or poll devices.
-        health: DataUpdateCoordinator[PushValues] = DataUpdateCoordinator(
+        health: PushCoordinator = update_coordinator.DataUpdateCoordinator(
             hass,
             _LOGGER,
             name="EZVIZ push diagnostics",
