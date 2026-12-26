@@ -1,4 +1,4 @@
-# Native minimum-HA development environment. No HA pytest plugin.
--r ../tests/runtime/requirements-ha-2026.11.3.txt
+# Native stable HA development environment. No HA pytest plugin.
+-r ../tests/runtime/requirements-ha-2026.12.3.txt
 -r sdk.txt
 debugpy==1.8.22

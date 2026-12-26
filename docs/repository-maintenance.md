@@ -31,7 +31,7 @@ Failures to determine scope fail closed. Repository YAML/forms/label validation
 and pinned actionlint run in either case.
 
 The **Merge gate** job uses `always()` and requires scope/configuration success.
-Full changes require lint/standalone, acceptance, both native HA versions,
+Full changes require lint/standalone, acceptance, the stable HA runtime,
 moving-Core policy, HACS and hassfest success; docs-only changes require those
 jobs to be explicitly skipped. Failed/cancelled/missing jobs cannot pass. CI also
 runs for draft PRs; making a PR ready reruns it. GitHub branch protection requires
@@ -71,7 +71,7 @@ This also excludes `requirements/lint.txt` and `requirements/dev.txt`, whose
 and YAML-validation environments are separate from the HA runtime.
 
 Update the HA, SDK and runtime test pins in a dedicated compatibility PR.
-Review the matching Core constraints and run the minimum/current HA and SDK
+Review the matching Core constraints and run the stable HA and SDK
 candidate jobs together; align the manifest minimum and developer/CI profiles
 when affected. The path exclusions apply only to version updates, and no
 dependency-wide ignores are configured. Review any security update against

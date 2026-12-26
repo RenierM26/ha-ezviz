@@ -50,11 +50,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.14'
+      - name: Install native JPEG support for stacked snapshots
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libturbojpeg0
       - name: Install scoped Core runtime and its pinned development tools
         run: |
           python -m pip install -U pip
           # Core's test requirements and package constraints own the versions
-          # in this job; the released HA matrix has a separate pinned profile.
+          # in this job; stable HA has a separate pinned profile.
           python -m pip install -e core -e core/packages/hassfest \
             -r core/requirements_test.txt -r integration/requirements/sdk.txt \
             PyTurboJPEG av numpy ha-ffmpeg

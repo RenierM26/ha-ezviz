@@ -25,8 +25,7 @@ literal, key-case variants are supported, names/serials are not guessed.
 
 ## Coverage and execution
 
-`tests/runtime/test_migration.py` runs in **both native CI jobs**, HA 2026.11.3
-and 2026.12.0, without the version-pinned HA test plugin. It uses actual config
+`tests/runtime/test_migration.py` runs in the native HA 2026.12.3 CI job, without the version-pinned HA test plugin. It uses actual config
 entries, config-entry removal callbacks, device/entity registries, Repairs and
 HA's scheduled Store saves (including stop/reload from disk). Only initial test
 registration uses the same internal entry index as HA's own test helper. No
@@ -48,7 +47,7 @@ and [entity-registry migration API](https://developers.home-assistant.io/docs/en
 copy data/options, update entries through `async_update_entry`, migrate unique
 IDs through the registry API, preserve entity IDs and reject future major
 versions. Current custom-integration boolean callbacks remain compatible with
-both supported HA runtimes. Orderly shutdown/restart persistence is tested;
+the supported HA runtime. Orderly shutdown/restart persistence is tested;
 arbitrary process death during a multi-entry removal is not an atomic database
 transaction.
 

@@ -397,30 +397,21 @@ async def test_cold_cloud_recording_expires_and_can_retry(
             stream.dynamic_stream_settings = DynamicStreamSettings(preload_stream=True)
             expected[HLS_PROVIDER] = stream.add_provider(HLS_PROVIDER)
             await stream.start()
-        lookback_seen = asyncio.Event()
+        writer = AsyncMock()
+        monkeypatch.setattr(RecorderOutput, "async_record", writer)
 
-        async def record_lookback(recorder: RecorderOutput) -> None:
-            assert recorder.last_segment is not None
-            lookback_seen.set()
-            await recorder.recv()
-
-        if startup == "hls_lookback":
-            monkeypatch.setattr(RecorderOutput, "async_record", record_lookback)
-
-        for _ in range(2):
+        for attempt in range(2):
             if startup == "hls_lookback":
-                lookback_seen.clear()
                 hls = expected[HLS_PROVIDER]
-                # Publish HLS history and wake Core's lookback wait, but never
-                # publish a fresh segment to the recorder itself.
-                for sequence in range(2):
-                    segment = Segment(sequence, b"", 0, datetime.now(UTC), ())
-                    hass.loop.call_soon(hls._async_put, segment)
+                # HLS history alone must not open the writer's temporary file.
+                for sequence in range(2 * attempt, 2 * attempt + 2):
+                    Segment(sequence, b"", 0, datetime.now(UTC), (hls,))
+                await hls.recv()
+                assert hls.last_sequence == 2 * attempt + 1
             async with asyncio.timeout(2):
                 with pytest.raises(HomeAssistantError, match="recording did not start"):
                     await stream.async_record(str(tmp_path / "cold.mp4"), duration=60)
-            if startup == "hls_lookback":
-                assert lookback_seen.is_set()
+            writer.assert_not_awaited()
             assert stream.outputs() == expected
             if startup != "recorder_only":
                 assert stream._thread is not None and stream._thread.is_alive()

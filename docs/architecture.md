@@ -21,6 +21,11 @@ This describes current contracts; it is not a proposal to replace working owners
 
 ## Camera setting notifications
 
+Channel-99 raw callbacks can arrive even if the SDK cannot attribute an alarm.
+Require the embedded device ID and any aliases or envelope ID to agree before
+scheduling a settings refresh, publishing a bus event or merging an alarm.
+The coordinator also validates supplied identities against its target camera.
+
 The decoded Channel-99 `devStatus` family is separate from the alarm and
 intercom paths. For a camera already in this entry, unqualified device-wide
 (channel zero) reports for voice prompt, status light, infrared, sound,
