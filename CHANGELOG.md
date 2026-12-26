@@ -13,6 +13,8 @@
   updating motion or pictures, or requesting a settings refresh.
 - Select Last Motion pictures by channel and alarm layout when supplied;
   never substitute another lens when the requested view is missing.
+- Keep the cloud recording startup timeout active when Home Assistant
+  checks the output path asynchronously. A stalled recording can be retried.
 
 ## 0.4.2
 
