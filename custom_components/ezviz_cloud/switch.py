@@ -947,6 +947,13 @@ class EzvizInventoryPlug(EzvizInventoryEntity, SwitchEntity):
         await async_set_power(self, False)
 
 
+def _is_outlet_owner(share_type: object) -> bool:
+    """Only exact ownership codes qualify; never coerce booleans or strings."""
+    return (type(share_type) is int and share_type in (0, 1)) or (
+        isinstance(share_type, str) and share_type in ("0", "1")
+    )
+
+
 def _outlet_recovery_state(state: DeviceState | None) -> bool | None:
     """Read the recovery setting from the same channel used for writes."""
     if not isinstance(state, PlugState) or state.online is not True:
@@ -963,7 +970,7 @@ def _outlet_recovery_state(state: DeviceState | None) -> bool | None:
         or not all(
             isinstance(row, Mapping)
             and row.get("deviceSerial") == state.serial
-            and integer_code(row.get("shareType")) in (0, 1)
+            and _is_outlet_owner(row.get("shareType"))
             for row in resources
         )
     ):

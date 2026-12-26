@@ -8,6 +8,10 @@ enable the ones you need. Camera network diagnostics retain their existing IDs
 and enabled-by-default policy, including when the first usable values arrive
 after setup. Existing registry overrides are preserved.
 
+On reload, the integration restores detector and network sensors already
+registered to this config entry. It does not reuse their previous readings.
+A new sensor still needs a valid observation before it can appear.
+
 | Entity | What must be observed |
 | --- | --- |
 | **Connectivity** (binary sensor) | A current device record explicitly reporting EZVIZ online or offline. Offline displays as disconnected; a missing device, unknown code, render failure or failed account poll is unavailable, not disconnected. This measures what EZVIZ reports, not whether Home Assistant can reach the device over LAN. |
@@ -27,17 +31,20 @@ can re-energize the outlet after an outage if the relay was previously on.
 It requires an online plug advertising capability 189, explicit ownership
 metadata, and an unambiguous switch 600 observation on channel 1. Sharing and
 channel state are checked again before writing. The published SDK 3.0.0
-preserves the plug's resource rows. Missing, mixed or shared ownership blocks
-recovery even if the relay state is known. The existing relay entity is
-unchanged.
+preserves the plug's resource rows. Every row must name the same plug and
+report `shareType` as integer `0` or `1`, or exactly `"0"` or `"1"`. Missing,
+malformed or shared ownership blocks recovery even if the relay state is
+known. The existing relay entity is unchanged.
 
 ## Automation compatibility
 
 When EZVIZ reports Ethernet, existing camera Wi-Fi signal and SSID entities
-become `unavailable` instead of displaying leftover wireless values. IDs
-are unchanged. Review automations that compare the old value or use a numeric
-threshold: guard for a usable Wi-Fi state, or use the network type entity to
-detect Ethernet.
+become `unavailable` instead of displaying leftover wireless values. Without
+an explicit Ethernet report, missing network type, SSID or signal readings
+on a current online camera remain `unknown`, including after reload. Signal
+also reads `unknown` without a usable SSID. IDs are unchanged. Review
+automations that compare the old value or use a numeric threshold: guard for
+a usable Wi-Fi state, or use the network type entity to detect Ethernet.
 
 Alarm, call and offline notification switches retain their entity IDs and
 controls, but are now `unavailable` when the corresponding raw setting is

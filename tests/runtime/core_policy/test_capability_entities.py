@@ -34,6 +34,7 @@ from tests.runtime.core_policy.test_state_boundary import (
     coordinator_for,
     producer as state_producer,
 )
+from tests.runtime.test_hardening import entry_for
 
 # Register the shared synthetic SDK poll fixture in this module.
 producer = state_producer
@@ -272,6 +273,51 @@ async def test_network_metadata_is_discovered_late_without_cluttering_other_devi
     assert hass.states.get(camera_id).state == "100"
 
 
+@pytest.mark.parametrize(
+    ("missing", "expected"),
+    [
+        ("netType", ("unknown", "Synthetic", "62")),
+        ("ssid", ("wifi", "unknown", "unknown")),
+        ("signal", ("wifi", "Synthetic", "unknown")),
+    ],
+)
+async def test_camera_missing_wireless_telemetry_is_not_ethernet(
+    hass: HomeAssistant,
+    account: EzvizDataUpdateCoordinator,
+    platforms: list[EntityPlatform],
+    producer: Producer,
+    missing: str,
+    expected: tuple[str, str, str],
+) -> None:
+    """Missing data is unknown; only explicit Ethernet suppresses Wi-Fi entities."""
+    _, records, _ = producer
+    camera = records["CAM001"]
+    wifi = {"netType": "wireless", "ssid": "Synthetic", "signal": 62}
+    camera["WIFI"] = wifi
+    await poll(hass, account)
+    await install(hass, account, platforms, "sensor")
+    registry = er.async_get(hass)
+    ids = [
+        registry.async_get_entity_id("sensor", DOMAIN, f"CAM001_{key}")
+        for key in ("network_type", "wifi_ssid", "wifi_signal")
+    ]
+
+    def readings() -> tuple[str, ...]:
+        return tuple(hass.states.get(entity_id).state for entity_id in ids)
+
+    assert readings() == ("wifi", "Synthetic", "62")
+    camera["WIFI"] = {key: value for key, value in wifi.items() if key != missing}
+    await poll(hass, account)
+    assert readings() == expected
+
+    camera["WIFI"] = {**wifi, "netType": "wire"}
+    await poll(hass, account)
+    assert readings() == ("ethernet", "unavailable", "unavailable")
+    camera["WIFI"] = wifi
+    await poll(hass, account)
+    assert readings() == ("wifi", "Synthetic", "62")
+
+
 @pytest.mark.parametrize("signal", [None, True, -42, 101, 12.5, {"invalid": 20}])
 async def test_malformed_wifi_signal_does_not_register_percent_sensor(
     hass: HomeAssistant,
@@ -372,6 +418,72 @@ async def test_detector_settings_only_expose_observed_read_only_codes(
     records["DET001"]["FEATURE_INFO"] = {}
     await poll(hass, account)
     assert hass.states.get(reading_id).state == "unknown"
+
+
+async def test_registered_readings_survive_reload_without_current_values(
+    hass: HomeAssistant,
+    account: EzvizDataUpdateCoordinator,
+    platforms: list[EntityPlatform],
+    producer: Producer,
+) -> None:
+    """Rebuild only this entry's observed sensors, never their previous values."""
+    api, records, _ = producer
+    entry = account.config_entry
+    assert entry is not None
+    registry = er.async_get(hass)
+    reminder = enable(hass, account, "sensor", "DET001_door_open_remind")
+    other = entry_for(hass)
+    foreign = registry.async_get_or_create(
+        "sensor", DOMAIN, "DET001_door_closed_remind", config_entry=other
+    )
+    door = {"0": {"global": {"DoorMagnetic": {"OpenRemindSwitch": False}}}}
+    wifi = {"netType": "wireless", "ssid": "Synthetic", "signal": 0}
+    records["DET001"]["FEATURE_INFO"] = door
+    records["CAM001"]["WIFI"] = wifi
+    await poll(hass, account)
+    platform = await install(hass, account, platforms, "sensor")
+    signal = registry.async_get_entity_id("sensor", DOMAIN, "CAM001_wifi_signal")
+    assert hass.states.get(reminder).state == "False"
+    assert hass.states.get(signal).state == "0"
+
+    records["DET001"]["FEATURE_INFO"] = {}
+    records["CAM001"]["WIFI"] = {}
+    await poll(hass, account)
+    assert hass.states.get(reminder).state == "unknown"
+    await platform.async_reset()
+    await entry._async_process_on_unload(hass)
+
+    reloaded = EzvizDataUpdateCoordinator(
+        hass, config_entry=entry, api=api, api_timeout=2
+    )
+    entry.runtime_data = SimpleNamespace(coordinator=reloaded)
+    try:
+        await poll(hass, reloaded)
+        restored = await install(hass, reloaded, platforms, "sensor")
+        assert hass.states.get(reminder).state == "unknown"
+        assert hass.states.get(signal).state == "unknown"
+        assert foreign.entity_id not in restored.entities
+        assert registry.async_get(foreign.entity_id).config_entry_id == other.entry_id
+        assert (
+            registry.async_get_entity_id("sensor", DOMAIN, "DET001_siren_alarm_volume")
+            is None
+        )
+
+        records["DET001"]["deviceInfos"]["status"] = 2
+        records["CAM001"]["deviceInfos"]["status"] = 2
+        await poll(hass, reloaded)
+        assert hass.states.get(reminder).state == "unavailable"
+        assert hass.states.get(signal).state == "unavailable"
+
+        records["DET001"]["deviceInfos"]["status"] = 1
+        records["CAM001"]["deviceInfos"]["status"] = 1
+        records["DET001"]["FEATURE_INFO"] = door
+        records["CAM001"]["WIFI"] = wifi
+        await poll(hass, reloaded)
+        assert hass.states.get(reminder).state == "False"
+        assert hass.states.get(signal).state == "0"
+    finally:
+        await reloaded.async_close()
 
 
 @pytest.mark.parametrize(
@@ -577,11 +689,15 @@ def test_outlet_recovery_uses_only_explicit_channel_one(
     assert switch._outlet_recovery_state(state) is expected
 
 
+@pytest.mark.parametrize(
+    "invalid_owner", [True, False, 0.0, 1.0, "0_1", "-0", "01", "+1", " 1", "0 ", "１"]
+)
 async def test_outlet_recovery_discovery_requires_matching_ownership_and_opt_in(
     hass: HomeAssistant,
     account: EzvizDataUpdateCoordinator,
     platforms: list[EntityPlatform],
     producer: Producer,
+    invalid_owner: object,
 ) -> None:
     """Only register recovery for a proven owner, without enabling it or changing power."""
     _, records, _ = producer
@@ -597,7 +713,7 @@ async def test_outlet_recovery_discovery_requires_matching_ownership_and_opt_in(
     registry = er.async_get(hass)
     assert registry.async_get_entity_id("switch", DOMAIN, RECOVERY_ID) is None
 
-    plug["resourceInfos"] = [{"deviceSerial": "PLUG01", "shareType": True}]
+    plug["resourceInfos"] = [{"deviceSerial": "PLUG01", "shareType": invalid_owner}]
     await poll(hass, account)
     assert registry.async_get_entity_id("switch", DOMAIN, RECOVERY_ID) is None
 
@@ -614,12 +730,18 @@ async def test_outlet_recovery_discovery_requires_matching_ownership_and_opt_in(
     assert hass.states.get(relay_id).state == "on"
 
 
+@pytest.mark.parametrize(
+    ("owner", "revoked"),
+    [("1", "2"), (0, "0_1"), ("0", "-0"), (1, True), ("1", "+1"), (1, " 0")],
+)
 async def test_outlet_recovery_requires_ownership_through_pagelist_and_write_lock(
     hass: HomeAssistant,
     account: EzvizDataUpdateCoordinator,
     platforms: list[EntityPlatform],
     producer: Producer,
     monkeypatch: pytest.MonkeyPatch,
+    owner: int | str,
+    revoked: object,
 ) -> None:
     """Shared or unproven ownership must never let a real SDK command through."""
     api, records, _ = producer
@@ -675,7 +797,7 @@ async def test_outlet_recovery_requires_ownership_through_pagelist_and_write_loc
         await unproven.async_turn_on()
     assert not sent
 
-    resource["shareType"] = "1"
+    resource["shareType"] = owner
     page["resourceInfos"] = [resource]
     entity_id = enable(hass, account, "switch", RECOVERY_ID)
     await poll(hass, account)
@@ -696,7 +818,7 @@ async def test_outlet_recovery_requires_ownership_through_pagelist_and_write_loc
         pending = asyncio.create_task(recovery.async_turn_off())
         async with asyncio.timeout(2):
             await queued.wait()
-            resource["shareType"] = "2"
+            resource["shareType"] = revoked
             await account.async_refresh()
     with pytest.raises(HomeAssistantError, match="recovery is unavailable"):
         await pending

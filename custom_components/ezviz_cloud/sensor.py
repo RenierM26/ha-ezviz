@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 import math
 from typing import Any, cast, override
 
@@ -50,7 +51,7 @@ class EzvizSensorEntityDescription(SensorEntityDescription):
     supported_ext_value: list[str] | None = None
     required_device_categories: tuple[str, ...] | None = None
     is_supported_fn: Callable[[dict[str, Any]], bool] | None = None
-    requires_value: bool = False
+    available_fn: Callable[[dict[str, Any]], bool] | None = None
 
 
 def _is_desc_supported(
@@ -103,9 +104,14 @@ def _network_type(data: dict[str, Any]) -> str | None:
     )
 
 
+def _wifi_available(data: dict[str, Any]) -> bool:
+    """Only an explicit Ethernet report rules out a wireless reading."""
+    return _network_type(data) != "ethernet"
+
+
 def _wifi_ssid(data: dict[str, Any]) -> str | None:
     """An Ethernet report does not make a cached wireless network current."""
-    if _network_type(data) == "ethernet":
+    if not _wifi_available(data):
         return None
     value = wifi_ssid_value(_network_data(data))
     return (
@@ -130,21 +136,20 @@ NETWORK_SENSORS: tuple[EzvizSensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         native_unit_of_measurement=PERCENTAGE,
         value_fn=_wifi_signal,
-        requires_value=True,
+        available_fn=_wifi_available,
     ),
     EzvizSensorEntityDescription(
         key="wifi_ssid",
         translation_key="wifi_ssid",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=_wifi_ssid,
-        requires_value=True,
+        available_fn=_wifi_available,
     ),
     EzvizSensorEntityDescription(
         key="network_type",
         translation_key="network_type",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=_network_type,
-        requires_value=True,
     ),
 )
 
@@ -174,7 +179,7 @@ SENSORS: tuple[EzvizSensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         options=["no_card", "normal", "other"],
         value_fn=_sd_card_status,
-        requires_value=True,
+        available_fn=lambda d: _sd_card_status(d) is not None,
         is_supported_fn=lambda d: (
             str(SupportExt.SupportDisk.value) in (d.get("supportExt") or {})
             or sd_card_capacity_gb(d) is not None
@@ -298,11 +303,28 @@ async def async_setup_entry(
         allowed_keys=tuple(desc.key for desc in (*SENSORS, *NETWORK_SENSORS)),
     )
 
-    async_add_inventory_entities(
-        coordinator, entry, async_add_entities, "detector", detector_sensors
+    # A reload can fall between observations. Restore this entry's sensor IDs,
+    # not their old readings, and still require evidence for first discovery.
+    registered = frozenset(
+        entity.unique_id
+        for entity in er.async_entries_for_config_entry(
+            er.async_get(hass), entry.entry_id
+        )
+        if entity.platform == DOMAIN and entity.domain == "sensor"
     )
     async_add_inventory_entities(
-        coordinator, entry, async_add_entities, None, network_sensors
+        coordinator,
+        entry,
+        async_add_entities,
+        "detector",
+        partial(detector_sensors, registered=registered),
+    )
+    async_add_inventory_entities(
+        coordinator,
+        entry,
+        async_add_entities,
+        None,
+        partial(network_sensors, registered=registered),
     )
 
     async_add_entities(
@@ -346,10 +368,9 @@ class EzvizSensor(EzvizEntity, SensorEntity):
     @property
     @override
     def available(self) -> bool:
-        """Do not display a missing required observation as a reading."""
-        return super().available and (
-            not self.entity_description.requires_value or self.native_value is not None
-        )
+        """Keep missing readings unknown unless the sensor is inapplicable."""
+        available = self.entity_description.available_fn
+        return super().available and (available is None or available(self.data))
 
     @property
     @override
@@ -365,7 +386,11 @@ class EzvizOptionalNetworkSensor(EzvizSensor):
 
 
 def network_sensors(
-    coordinator: EzvizDataUpdateCoordinator, serial: str, state: DeviceState
+    coordinator: EzvizDataUpdateCoordinator,
+    serial: str,
+    state: DeviceState,
+    *,
+    registered: frozenset[str] = frozenset(),
 ) -> list[EzvizSensor]:
     """Discover valid telemetry later as well, without another network request."""
     if not coordinator.device_is_current(serial):
@@ -375,7 +400,7 @@ def network_sensors(
     return [
         entity_type(coordinator, serial, desc)
         for desc in NETWORK_SENSORS
-        if desc.value_fn(data) is not None
+        if f"{serial}_{desc.key}" in registered or desc.value_fn(data) is not None
     ]
 
 
@@ -427,15 +452,20 @@ def _detector_value(state: DeviceState, key: str) -> StateType:
 
 
 def detector_sensors(
-    coordinator: EzvizDataUpdateCoordinator, serial: str, state: DeviceState
+    coordinator: EzvizDataUpdateCoordinator,
+    serial: str,
+    state: DeviceState,
+    *,
+    registered: frozenset[str] = frozenset(),
 ) -> list[EzvizDetectorSensor]:
-    """Create only observed detector sensor readings."""
+    """Restore known sensors or discover a detector reading for the first time."""
     if not coordinator.device_is_current(serial):
         return []
     return [
         EzvizDetectorSensor(coordinator, serial, desc)
         for desc in DETECTOR_SENSORS
-        if _detector_value(state, desc.key) is not None
+        if f"{serial}_{desc.key}" in registered
+        or _detector_value(state, desc.key) is not None
     ]
 
 

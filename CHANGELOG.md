@@ -5,9 +5,11 @@
 - Add optional cloud connectivity, network diagnostics on bulbs/plugs and
   indoor monitors, and read-only contact/siren setting diagnostics. Camera
   network sensors can appear after a later poll, using their existing
-  enabled-by-default policy.
+  enabled-by-default policy. Registered detector and network sensors survive
+  reloads even if their readings are temporarily missing.
 - **Breaking:** Existing camera Wi-Fi signal and SSID sensors report
-  `unavailable` on Ethernet instead of stale wireless values. Update
+  `unavailable` on Ethernet instead of stale wireless values. Otherwise,
+  missing telemetry on a current online camera remains `unknown`. Update
   [automations that use those states](docs/capability-coverage.md#automation-compatibility).
 - **Breaking:** Alarm, call and offline notification switches now require
   valid reported state and refuse writes when unavailable. Offline
