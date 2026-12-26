@@ -39,7 +39,7 @@ count is not the goal. No mixin hierarchy or generic flow engine was introduced.
 ## Verification scope
 
 Native coverage now explicitly includes **all four flow modules plus diagnostics**,
-not just the smaller canonical flow file. On both supported HA versions it remains
+not just the smaller canonical flow file. On the supported HA release it remains
 100% statements/branches across **513 statements / 86 branch outcomes**. The
 increased statement count is module imports/definitions and delegation, not a new
 behavioral coverage claim. No `no cover` exemptions or weaker thresholds were added.

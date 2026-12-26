@@ -1,11 +1,13 @@
 # Development and checks
 
 The standard development and CI profiles use the published
-[`pyezvizapi` 2.8.0 wheel](https://pypi.org/project/pyezvizapi/2.8.0/), pinned in
+[`pyezvizapi` 3.0.0 wheel](https://pypi.org/project/pyezvizapi/3.0.0/), pinned in
 [`requirements/sdk.txt`](../requirements/sdk.txt). See
 [multi-lens qualification](multi-lens.md#qualification-limits).
 
-Python **3.14.2+** is required. These profiles target Linux/devcontainers (or WSL),
+Python **3.14.2+** and native **libturbojpeg** are required for the full suite.
+On Debian/Ubuntu install `libturbojpeg0`; the devcontainer already includes it.
+These profiles target Linux/devcontainers (or WSL),
 matching CI; native Windows environment paths are not provided. Bootstrap creates two repository-local environments
 from checked-in profiles; it does not launch HA, authenticate, touch production
 configuration, or install every built-in integration requirement.
@@ -20,7 +22,7 @@ python3.14 tools/bootstrap.py
 | Environment | Profile | Purpose |
 | --- | --- | --- |
 | `.venv-tools` | `requirements/lint.txt` | Pinned Ruff/mypy/pytest/stubs and published SDK; no HA installation or HA test plugin. |
-| `.venv` | `requirements/dev.txt` | HA 2026.11.3, published SDK, native requirements and debugpy; no custom-component pytest plugin. |
+| `.venv` | `requirements/dev.txt` | HA 2026.12.3, published SDK, native requirements and debugpy; no custom-component pytest plugin. |
 | Separate acceptance venv | `requirements/dev.txt` plus `requirements/sdk.txt` | Same dependencies as the native profile; run separately. |
 | Separate Core venv | [Core setup](core-development-checks.md) plus `requirements/sdk.txt` | Core's own requirements/tool pins and actual lint plugins. |
 
@@ -33,7 +35,7 @@ requiring it to match the manifest minimum.
 
 Fast tooling pins are shared by local/editor setup and fast CI. This is **not** a full
 transitive dependency lock: HA/Core retain ownership of their dependency sets.
-Each released-HA profile in `tests/runtime/requirements-ha-<version>.txt` pairs
+The stable HA profile in `tests/runtime/requirements-ha-<version>.txt` pairs
 HA with the exact PyAV version in its `stream` manifest. The native tests check
 that match. When upgrading HA, update and qualify the matching profile rather
 than bumping the media dependency independently.
@@ -149,9 +151,8 @@ instead of fabricating the requested final state during refresh.
 
 Cold image concurrency tests cover viewer cancellation, URL/key/capture generation
 changes, shutdown and concurrent lens downloads. Each entity coalesces download
-and decoding; lenses share in-flight downloads but SDK 2.4.0 still decodes each
-lens independently. A future SDK batch-selection API can optimize that remaining
-CPU duplication without moving channel/framing rules into this integration.
+and decoding; Last Motion lenses share in-flight downloads and select each view
+off the event loop. Camera stills share the SDK batch decode.
 
 The media proxy starts only from public HTTPS sources registered while browsing
 SDK-backed camera/alarm records, never a URL supplied by the HTTP caller. Its

@@ -5,8 +5,9 @@ from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 import logging
+import re
 from secrets import token_urlsafe
 from time import monotonic
 from typing import TYPE_CHECKING, Any, override
@@ -30,12 +31,14 @@ from pyezvizapi.exceptions import (
     InvalidURL,
     PyEzvizError,
 )
+from pyezvizapi.push.notifications import summarize_notification
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .alarm_images import AlarmPicture
 from .const import DOMAIN
 from .credentials import CameraCredentials
 from .errors import request_error
@@ -62,6 +65,41 @@ class PushedChannelImage:
     revision: int
     source_time: datetime | None
     poll_time: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class MotionSource:
+    """A Last Motion URL and the selection metadata for this alarm only."""
+
+    url: str | None = field(repr=False)
+    source_time: datetime | None
+    picture: AlarmPicture | None = None
+
+
+def _image_offset(value: object) -> tzinfo | None:
+    """Match SDK 3's explicit camera offsets, never its host-local fallback."""
+    if type(value) is int and abs(value) < 86_400:
+        # The SDK distinguishes hours, minutes and seconds by magnitude.
+        if abs(value) <= 14:
+            minutes = value * 60
+        elif abs(value) <= 1440:
+            minutes = value
+        else:
+            minutes = int(value / 60)
+    elif isinstance(value, str) and len(value) <= 128:
+        match = re.fullmatch(
+            r"(?:UTC|GMT)?([+-]?)([0-9]{1,2})(?::?([0-5][0-9]))?",
+            value.strip().upper(),
+        )
+        if match is None:
+            return None
+        sign, hours, minute = match.groups()
+        minutes = (int(hours) * 60 + int(minute or 0)) * (-1 if sign == "-" else 1)
+    else:
+        return None
+    if abs(minutes) >= 1440:
+        return None
+    return timezone(timedelta(minutes=minutes))
 
 
 def _image_time(value: object, zone: tzinfo | None) -> datetime | None:
@@ -128,6 +166,7 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
         )
         self.channel_images: dict[tuple[str, str], PushedChannelImage] = {}
         self._image_zones: dict[str, tzinfo] = {}
+        self._motion_pushes: dict[str, MotionSource] = {}
         self._channel_image_revision = 0
         self._channel_notification_ids: OrderedDict[tuple[str, str, str], None] = (
             OrderedDict()
@@ -163,9 +202,13 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
                 result = await asyncio.shield(self._poll_future)
             if self._closing:
                 raise UpdateFailed("EZVIZ coordinator is shutting down")
-            inventory, cameras, zones, switch_states = await self.async_execute(
-                _project_snapshot, result
-            )
+            (
+                inventory,
+                cameras,
+                zones,
+                image_zones,
+                switch_states,
+            ) = await self.async_execute(_project_snapshot, result)
             self.inventory_snapshot = result
             self.inventory_data = inventory
             self.camera_switch_states = switch_states
@@ -173,7 +216,12 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
                 serial: states.get(DeviceSwitchType.ALARM_LIGHT.value)
                 for serial, states in switch_states.items()
             }
-            self._image_zones = zones
+            self._image_zones = image_zones
+            self._motion_pushes = {
+                serial: push
+                for serial, push in self._motion_pushes.items()
+                if serial in cameras
+            }
             valid_channels = {
                 (serial, channel.key)
                 for serial, data in cameras.items()
@@ -380,6 +428,25 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
         await self.hass.async_add_executor_job(self.ezviz_client.close_session)
         self._close_succeeded = True
 
+    def last_motion_source(self, serial: str) -> MotionSource:
+        """Match polls in camera time without losing a newer push to a stale poll."""
+        row = self.device_data(serial)
+        url = row.get("last_alarm_pic")
+        stamp = _image_time(row.get("last_alarm_time"), self._image_zones.get(serial))
+        pushed = self._motion_pushes.get(serial)
+        if pushed is not None:
+            previous = pushed.source_time
+            if (
+                stamp is not None
+                and previous is not None
+                and _comparable(stamp, previous)
+            ):
+                if stamp < previous or (stamp == previous and url == pushed.url):
+                    return pushed
+                if stamp > previous:
+                    del self._motion_pushes[serial]
+        return MotionSource(url, stamp, row.get("last_alarm_picture"))
+
     def channel_image_sources(
         self, serial: str, channel_key: str
     ) -> tuple[ChannelImageSource, ...]:
@@ -420,6 +487,19 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
             return
         ext = mqtt_data.get("ext")
         if not isinstance(ext, dict):
+            return
+        # Already-scoped internal updates can omit IDs. If any are present,
+        # require them to agree with one another and with this camera.
+        identified = (
+            "deviceSerial" in mqtt_data
+            or "device_serial" in ext
+            or "deviceSerial" in ext
+        )
+        if (
+            identified
+            and summarize_notification(mqtt_data, target_serial=serial).get("target")
+            != "match"
+        ):
             return
         if ext.get("channel_type", 1) not in (1, "1"):
             return
@@ -473,10 +553,27 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
         intercom_event = self.intercom_events.push(mqtt_data)
         if not ext.get("image"):
             return
+        picture = AlarmPicture.from_push(ext)
+        stamp = _image_time(ext.get("time"), self._image_zones.get(serial))
+        previous_push = self._motion_pushes.get(serial)
+        if (
+            previous_push is None
+            or previous_push.source_time is None
+            or stamp is None
+            or not _comparable(stamp, previous_push.source_time)
+            or stamp >= previous_push.source_time
+        ):
+            if picture is None:
+                self._motion_pushes.pop(serial, None)
+            else:
+                self._motion_pushes[serial] = MotionSource(
+                    ext["image"], stamp, deepcopy(picture)
+                )
         changes = {
             "last_alarm_type_code": ext.get("alert_type_code"),
             "last_alarm_time": ext.get("time"),
             "last_alarm_pic": ext.get("image"),
+            "last_alarm_picture": picture,
             "last_alarm_type_name": mqtt_data.get("alert"),
         }
         if (
@@ -507,6 +604,7 @@ def _project_snapshot(
     dict[str, dict[str, Any]],
     dict[str, dict[str, Any]],
     dict[str, tzinfo],
+    dict[str, tzinfo],
     dict[str, dict[int, bool | None]],
 ]:
     """Thaw once off-loop, keeping SDK command adapters detached from inventory."""
@@ -517,7 +615,17 @@ def _project_snapshot(
     switch_states = {
         serial: camera_switch_states(data) for serial, data in cameras.items()
     }
-    return inventory, cameras, event_zones(inventory), switch_states
+    # Only image matching may use fixed offsets. Intercom event timestamps
+    # still require an authoritative IANA zone for naive local times.
+    zones = event_zones(inventory)
+    image_zones = zones.copy()
+    for serial, data in cameras.items():
+        if (
+            serial not in zones
+            and (offset := _image_offset(data.get("cam_timezone"))) is not None
+        ):
+            image_zones[serial] = offset
+    return inventory, cameras, zones, image_zones, switch_states
 
 
 def _retrieve_worker_error(future: asyncio.Future) -> None:

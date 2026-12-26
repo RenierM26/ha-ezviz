@@ -14,6 +14,7 @@ from pyezvizapi.exceptions import (
 )
 from pyezvizapi.mqtt import MQTTClient
 from pyezvizapi.push.longlink.codec import AuthenticationRejected
+from pyezvizapi.push.notifications import summarize_notification
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -48,7 +49,6 @@ def _setting_serial(ext: dict) -> str | None:
     if (
         not isinstance(serial, str)
         or not serial
-        or ext.get("device_serial", serial) != serial
         or ext.get("localIndex") != "0"
         or "domain" in ext
         or ext.get("version", "") not in ("", "v3")
@@ -327,16 +327,17 @@ class EzvizMqttHandler:
         ext = event.get("ext")
         if not isinstance(ext, dict):
             return
-        if ext.get("x-type") == "devStatus":
-            if serial := _setting_serial(ext):
-                self._hass.loop.call_soon_threadsafe(
-                    self._request_setting_refresh, serial
-                )
-            # Even a malformed status with a legacy serial is not an alarm.
-            return
-        if not isinstance(ext.get("device_serial"), str) or not ext.get(
-            "device_serial"
+        # Raw callbacks are delivered even when the SDK rejects attribution.
+        # Require a matching embedded identity before scheduling *any* HA work.
+        status = ext.get("x-type") == "devStatus"
+        serial = _setting_serial(ext) if status else ext.get("device_serial")
+        if (
+            not isinstance(serial, str)
+            or summarize_notification(event, target_serial=serial)["target"] != "match"
         ):
+            return
+        if status:
+            self._hass.loop.call_soon_threadsafe(self._request_setting_refresh, serial)
             return
         event = deepcopy(event)
 
@@ -344,7 +345,6 @@ class EzvizMqttHandler:
             """Handle incoming MQTT push message."""
             if self._stopping.is_set():
                 return
-            serial = event["ext"]["device_serial"]
             ha_device_id = None
 
             # Access device registry

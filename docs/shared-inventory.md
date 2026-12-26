@@ -92,9 +92,9 @@ image URL, raw vendor payload, serial-keyed dictionaries or local credentials.
 ## Published SDK requirement and release history
 
 The [manifest](../custom_components/ezviz_cloud/manifest.json) declares the
-minimum supported SDK (`pyezvizapi>=2.8.0`); CI and local check profiles install
+minimum supported SDK (`pyezvizapi>=3.0.0`); CI and local check profiles install
 the exact published version in [`requirements/sdk.txt`](../requirements/sdk.txt)
-(`pyezvizapi==2.8.0`). See [Development and checks](development.md) for the current
+(`pyezvizapi==3.0.0`). See [Development and checks](development.md) for the current
 environment setup. No editable SDK checkout, direct-Git manifest requirement or
 unpublished dependency is required.
 
@@ -145,7 +145,7 @@ returning at the five-second foreground-unload deadline. The framework's forced
 shutdown deadline remains a limit; arbitrary OS threads are not cancellable.
 
 Coordinators receive their config entry explicitly rather than relying on the
-ContextVar fallback. HACS declares HA 2026.11.3 as the supported minimum on this branch.
+ContextVar fallback. HACS declares HA 2026.12.3 as the supported minimum on this branch.
 
 ## Historical runtime qualification
 
@@ -167,15 +167,16 @@ warning or validator was suppressed. For today's profiles and commands, see
 ## Narrow hassfest exception
 
 Current hassfest compares custom dependencies against every optional core
-integration's requirement, even when unused. Core EZVIZ still requests
-`pyezvizapi==1.0.5.0`, which conflicts with the custom integration's minimum.
+integration's requirement, even when unused. Built-in EZVIZ pins
+`pyezvizapi==2.6.0` in HA 2026.12.3 (`==1.0.5.0` in older validators).
+Neither satisfies this custom integration's minimum.
 Custom-only real-HA acceptance is qualified separately. **Do not enable built-in
 EZVIZ alongside this integration**: their shared package requirements conflict
 and simultaneous operation is not qualified.
 
 The hassfest workflow runs the current stock container and all its validators
 through `tools/check_hassfest.py`. It converts only this exact requirements error
-for custom `ezviz_cloud`, with the sole requirement `pyezvizapi>=2.8.0`, into a
+for custom `ezviz_cloud`, with the sole requirement `pyezvizapi>=3.0.0`, into a
 visible GitHub warning. All other errors remain fatal, including malformed
 manifests/requirements, other packages and changed core/SDK version conflicts.
 There is no blanket `continue-on-error`, skipped requirements plugin, altered

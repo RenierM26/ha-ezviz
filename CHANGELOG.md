@@ -6,9 +6,18 @@
   setting reports. Device status messages are not alarms and no longer
   reach `ezviz_push_event` through the legacy serial alias.
 
-- Qualify Home Assistant 2026.11.3 and 2026.12.0 with SDK 2.8.0 and 2.9.0.
-- **Breaking:** The upcoming release requires Home Assistant 2026.11.3 or later.
-  Upgrade Home Assistant first or stay on EZVIZ 0.4.2.
+- **Breaking:** Require Home Assistant 2026.12.3 and pyEzvizApi 3.0.0 or
+  newer. Upgrade Home Assistant first or stay on EZVIZ 0.4.2. Stacked JPEG
+  splitting now needs native TurboJPEG (see [setup](docs/setup.md)).
+- Ignore pushes with conflicting device identifiers before firing events,
+  updating motion or pictures, or requesting a settings refresh.
+- Select Last Motion pictures by channel and alarm layout when supplied;
+  retain the layout across stale polls and camera-local timestamps, including
+  fixed UTC offsets. Support confirmed channel-zero cameras and reject
+  mismatched or invalid layouts.
+- Wait for live video before opening a cloud recording so a startup timeout
+  leaves no temporary MP4. Include HLS segments queued during path checks
+  and do not restart a detached stream after a reload or shutdown.
 
 ## 0.4.2
 
