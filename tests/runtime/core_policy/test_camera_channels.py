@@ -22,6 +22,7 @@ from custom_components.ezviz_cloud import (
     image,
     light,
     media_source as media,
+    mqtt,
     sensor,
     switch,
     views,
@@ -2353,5 +2354,365 @@ async def test_osd_enables_with_inventory_only(
         assert on.url.endswith("/CAM001/1/osd")
         assert on.body == "osd=Test+Camera"
         assert off.body == "osd="
+    finally:
+        await coordinator.async_close()
+
+
+async def test_replayed_push_cannot_rewind_device_alarm(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Order camera state by source time without dropping raw or distinct lens events."""
+    coordinator, _, sent = dual(hass, monkeypatch)
+    entry = coordinator.config_entry
+    assert entry is not None
+    handler = mqtt.EzvizMqttHandler(hass, coordinator.ezviz_client, entry.entry_id)
+    handler._coordinator = coordinator
+    lens = event.EzvizChannelNotification(
+        coordinator, "CAM001", camera_channels(coordinator.data["CAM001"])[0]
+    )
+    platforms = [await add(hass, lens, "event")]
+    registry = er.async_get(hass)
+    raw: list[str] = []
+    remove = hass.bus.async_listen(
+        "ezviz_push_event", lambda evt: raw.append(evt.data["ext"]["msgId"])
+    )
+    sensors = {}
+    for description in sensor.SENSORS:
+        if description.key not in {"last_alarm_time", "last_alarm_type_code"}:
+            continue
+        entity = sensor.EzvizSensor(coordinator, "CAM001", description)
+        registry.async_get_or_create(
+            "sensor", DOMAIN, entity.unique_id, config_entry=entry
+        )
+        platforms.append(await add(hass, entity, "sensor"))
+        sensors[description.key] = entity.entity_id
+
+    async def push(identity: str, second: int, code: int) -> None:
+        await hass.async_add_executor_job(
+            handler._on_message,
+            {
+                "alert": identity,
+                "ext": {
+                    "device_serial": "CAM001",
+                    "channel_type": 1,
+                    "channel_no": 1,
+                    "msgId": identity,
+                    "time": f"2026-11-08T13:00:{second:02}+00:00",
+                    "image": f"https://images.example.invalid/{identity}",
+                    "alert_type_code": code,
+                },
+            },
+        )
+        await hass.async_block_till_done()
+
+    try:
+        await push("first", 10, 10002)
+        await push("newer", 20, 10120)
+        latest = hass.states.get(lens.entity_id)
+        assert latest.attributes["code"] == 10120
+        await push("first", 10, 10002)
+        assert hass.states.get(lens.entity_id) == latest
+        assert hass.states.get(sensors["last_alarm_type_code"]).state == "10120"
+        await push("late", 15, 10002)
+        assert hass.states.get(lens.entity_id).attributes["code"] == 10002
+        assert (
+            hass.states.get(sensors["last_alarm_time"]).state
+            == "2026-11-08T13:00:20+00:00"
+        )
+        assert hass.states.get(sensors["last_alarm_type_code"]).state == "10120"
+        row = coordinator.data["CAM001"]
+        assert row["last_alarm_type_name"] == "newer"
+        assert (
+            row["last_alarm_pic"]
+            == coordinator.last_motion_source("CAM001").url
+            == "https://images.example.invalid/newer"
+        )
+        assert (
+            coordinator.channel_images["CAM001", "Video:1"].url == row["last_alarm_pic"]
+        )
+        await push("next", 30, 10002)
+        assert hass.states.get(sensors["last_alarm_type_code"]).state == "10002"
+        assert raw == ["first", "newer", "first", "late", "next"]
+        assert not sent
+    finally:
+        remove()
+        for platform in platforms:
+            await platform.async_reset()
+        await coordinator.async_close()
+
+
+@pytest.mark.parametrize(
+    ("alarm", "polled_code"),
+    [
+        ({"msgId": "earlier", "alert_type_code": 10002}, None),
+        ({"msgId": "earlier"}, None),
+        ({"alert_type_code": 10002}, None),
+        ({"customerInfo": {"jointChan": [2, 1]}}, 10120),
+        ({}, 10120),
+        ({}, None),
+    ],
+)
+async def test_push_older_than_poll_preserves_camera_but_reaches_sibling_lens(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    alarm: dict[str, object],
+    polled_code: int | None,
+) -> None:
+    """A newer device alarm on one lens cannot suppress another lens's image."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+    row = coordinator.data["CAM001"]
+    row.update(
+        last_alarm_time="2026-11-08T12:00:00+00:00",
+        last_alarm_type_code=polled_code,
+        Motion_Trigger=False,
+    )
+    expected = row.copy()
+    try:
+        coordinator.merge_mqtt_update(
+            "CAM001",
+            {
+                "ext": {
+                    "channel_type": 1,
+                    "channel_no": 2,
+                    "time": "2026-11-08T13:59:59+02:00",
+                    "image": "https://images.example.invalid/earlier",
+                    **alarm,
+                }
+            },
+        )
+        assert coordinator.data["CAM001"] == expected
+        assert coordinator.channel_images["CAM001", "Video_1:2"].url.endswith(
+            "/earlier"
+        )
+    finally:
+        await coordinator.async_close()
+
+
+def _alarm_poll(
+    coordinator: EzvizDataUpdateCoordinator,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    zone: str | None = None,
+    stamp: str = "2026-11-08T12:00:00Z",
+) -> dict[str, object]:
+    """Poll an independent camera snapshot with motion cleared."""
+    snapshot = coordinator.inventory_snapshot
+    assert snapshot is not None
+    row = {
+        **coordinator.data["CAM001"],
+        "cam_timezone": zone,
+        "last_alarm_time": stamp,
+        "last_alarm_pic": "https://images.example.invalid/poll",
+        "Motion_Trigger": False,
+    }
+    monkeypatch.setattr(
+        coordinator,
+        "_poll_sync",
+        lambda: replace(
+            snapshot, devices={"CAM001": CameraState("CAM001", "camera", row)}
+        ),
+    )
+    return row
+
+
+@pytest.mark.parametrize(
+    ("zone", "poll_time", "push_time", "accepted"),
+    [
+        (None, "2026-11-08 12:00:00", "2026-11-08 07:02:00", True),
+        ("invalid", "2026-11-08 12:00:00", "2026-11-08 07:02:00", True),
+        ("EST", "2026-11-08 12:00:00", "2026-11-08 07:02:00", True),
+        (None, "2026-11-08T12:00:00Z", "2026-11-08 07:02:00", True),
+        (None, "2026-11-08 12:00:00", "2026-11-08T11:59:00Z", True),
+        ("America/New_York", "2026-11-08 07:00:00", "2026-11-08 06:59:00", False),
+        ("UTC-05:00", "2026-11-08 07:00:00", "2026-11-08T11:59:00Z", False),
+        (None, "2026-11-08T12:00:00Z", "2026-11-08T06:59:00-05:00", False),
+    ],
+)
+async def test_poll_and_push_clock_evidence(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    zone: str | None,
+    poll_time: str,
+    push_time: str,
+    accepted: bool,
+) -> None:
+    """The camera and lens must not discard a push on unrelated wall clocks."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+    row = _alarm_poll(coordinator, monkeypatch, zone=zone, stamp=poll_time)
+    try:
+        await coordinator.async_refresh()
+        coordinator.merge_mqtt_update(
+            "CAM001",
+            {
+                "ext": {
+                    "channel_no": 1,
+                    "channel_type": 1,
+                    "msgId": "new",
+                    "time": push_time,
+                    "image": "https://images.example.invalid/new",
+                }
+            },
+        )
+        expected = (
+            "https://images.example.invalid/new" if accepted else row["last_alarm_pic"]
+        )
+        assert coordinator.data["CAM001"]["Motion_Trigger"] is accepted
+        assert coordinator.last_motion_source("CAM001").url == expected
+        assert coordinator.channel_image_sources("CAM001", "Video:1")[0][0] == expected
+    finally:
+        await coordinator.async_close()
+
+
+async def test_channel_less_push_survives_stale_poll(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Legacy pictures still carry a timestamp, even without selection metadata."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+    row = _alarm_poll(coordinator, monkeypatch)
+
+    def push(key: str, stamp: str) -> None:
+        coordinator.merge_mqtt_update(
+            "CAM001",
+            {
+                "ext": {
+                    "msgId": key,
+                    "time": stamp,
+                    "image": f"https://images.example.invalid/{key}",
+                }
+            },
+        )
+
+    try:
+        await coordinator.async_refresh()
+        push("latest", "2026-11-08T12:02:00Z")
+        assert coordinator.data["CAM001"]["Motion_Trigger"] is True
+        await coordinator.async_refresh()
+        assert coordinator.data["CAM001"]["Motion_Trigger"] is False
+        push("delayed", "2026-11-08T12:01:00Z")
+        assert coordinator.data["CAM001"]["Motion_Trigger"] is False
+        source = coordinator.last_motion_source("CAM001")
+        assert source.url == "https://images.example.invalid/latest"
+        assert source.picture is None
+        assert source.source_time == datetime(2026, 11, 8, 12, 2, tzinfo=UTC)
+        assert not coordinator.channel_images
+        row["last_alarm_time"] = "2026-11-08T12:03:00Z"
+        await coordinator.async_refresh()
+        assert coordinator.last_motion_source("CAM001").url == row["last_alarm_pic"]
+    finally:
+        await coordinator.async_close()
+
+
+@pytest.mark.parametrize(
+    ("message_id", "stamp", "trigger"),
+    [
+        ("first", "2026-11-08T12:02:00Z", False),
+        ("first", "2026-11-08T07:02:00-05:00", False),
+        ("second", "2026-11-08T12:02:00Z", True),
+        ("first", "2026-11-08T12:03:00Z", True),
+        (None, "2026-11-08T12:02:00Z", True),
+        ("first", None, True),
+    ],
+)
+async def test_motion_replay_after_poll(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    message_id: str | None,
+    stamp: str | None,
+    trigger: bool,
+) -> None:
+    """Suppress only duplicate motion, not raw events or equal-time enrichment."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+    entry = coordinator.config_entry
+    assert entry is not None
+    _alarm_poll(coordinator, monkeypatch)
+    handler = mqtt.EzvizMqttHandler(hass, coordinator.ezviz_client, entry.entry_id)
+    handler._coordinator = coordinator
+    raw: list[str] = []
+    remove = hass.bus.async_listen(
+        "ezviz_push_event", lambda evt: raw.append(evt.data["ext"]["image"])
+    )
+    ext = {
+        "device_serial": "CAM001",
+        "channel_type": 1,
+        "msgId": "first",
+        "time": "2026-11-08T12:02:00Z",
+        "image": "https://images.example.invalid/original",
+        "alert_type_code": 10002,
+    }
+    try:
+        await coordinator.async_refresh()
+        await hass.async_add_executor_job(handler._on_message, {"ext": ext})
+        await hass.async_block_till_done()
+        assert coordinator.data["CAM001"]["Motion_Trigger"] is True
+        await coordinator.async_refresh()
+        assert coordinator.data["CAM001"]["Motion_Trigger"] is False
+        # First replay the exact payload, then allow a richer version.
+        await hass.async_add_executor_job(handler._on_message, {"ext": ext})
+        await hass.async_block_till_done()
+        assert coordinator.data["CAM001"]["Motion_Trigger"] is False
+        enriched = {
+            **ext,
+            "channel_no": 2,
+            "msgId": message_id,
+            "time": stamp,
+            "image": "https://images.example.invalid/enriched",
+            "customerInfo": {"jointChan": [2, 1]},
+        }
+        await hass.async_add_executor_job(handler._on_message, {"ext": enriched})
+        await hass.async_block_till_done()
+        assert raw == [ext["image"], ext["image"], enriched["image"]]
+        assert (
+            coordinator.channel_images["CAM001", "Video_1:2"].url == enriched["image"]
+        )
+        source = coordinator.last_motion_source("CAM001")
+        assert source.url == enriched["image"]
+        assert source.picture is not None and source.picture.channel == 2
+        assert coordinator.data["CAM001"]["Motion_Trigger"] is trigger
+    finally:
+        remove()
+        await coordinator.async_close()
+
+
+async def test_unzoned_push_order_after_poll(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A host-time poll cannot evict or override the camera's push clock."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+    row = _alarm_poll(coordinator, monkeypatch, stamp="2026-11-08 12:00:00")
+
+    def push(minute: int) -> None:
+        coordinator.merge_mqtt_update(
+            "CAM001",
+            {
+                "ext": {
+                    "channel_no": 1,
+                    "channel_type": 1,
+                    "time": f"2026-11-08 07:{minute:02}:00",
+                    "msgId": f"event-{minute}",
+                    "image": f"https://images.example.invalid/{minute}",
+                }
+            },
+        )
+
+    try:
+        await coordinator.async_refresh()
+        push(2)
+        assert coordinator.data["CAM001"]["Motion_Trigger"] is True
+        await coordinator.async_refresh()
+        # Reading the image after a poll must not discard the push timestamp.
+        coordinator.last_motion_source("CAM001")
+        push(1)
+        assert coordinator.data["CAM001"]["Motion_Trigger"] is False
+        assert coordinator.channel_image_sources("CAM001", "Video:1")[0][0].endswith(
+            "/2"
+        )
+        push(3)
+        assert coordinator.data["CAM001"]["Motion_Trigger"] is True
+        row["last_alarm_time"] = "2026-11-08 12:05:00"
+        await coordinator.async_refresh()
+        assert (
+            coordinator.channel_image_sources("CAM001", "Video:1")[0][0]
+            == row["last_alarm_pic"]
+        )
     finally:
         await coordinator.async_close()
