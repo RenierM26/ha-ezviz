@@ -30,12 +30,14 @@ from pyezvizapi.exceptions import (
     InvalidURL,
     PyEzvizError,
 )
+from pyezvizapi.push.notifications import summarize_notification
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .alarm_images import AlarmPicture
 from .const import DOMAIN
 from .credentials import CameraCredentials
 from .errors import request_error
@@ -421,6 +423,19 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
         ext = mqtt_data.get("ext")
         if not isinstance(ext, dict):
             return
+        # Already-scoped internal updates can omit IDs. If any are present,
+        # require them to agree with one another and with this camera.
+        identified = (
+            "deviceSerial" in mqtt_data
+            or "device_serial" in ext
+            or "deviceSerial" in ext
+        )
+        if (
+            identified
+            and summarize_notification(mqtt_data, target_serial=serial).get("target")
+            != "match"
+        ):
+            return
         if ext.get("channel_type", 1) not in (1, "1"):
             return
         notification = camera_channel_notification(self.data[serial], mqtt_data)
@@ -477,6 +492,7 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
             "last_alarm_type_code": ext.get("alert_type_code"),
             "last_alarm_time": ext.get("time"),
             "last_alarm_pic": ext.get("image"),
+            "last_alarm_picture": AlarmPicture.from_push(ext),
             "last_alarm_type_name": mqtt_data.get("alert"),
         }
         if (
