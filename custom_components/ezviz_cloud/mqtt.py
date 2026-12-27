@@ -3,7 +3,9 @@
 import asyncio
 import contextlib
 from copy import deepcopy
+from datetime import datetime
 import logging
+from typing import Any
 
 from pyezvizapi.client import EzvizClient
 from pyezvizapi.exceptions import (
@@ -18,6 +20,7 @@ from pyezvizapi.push.notifications import summarize_notification
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import EzvizDataUpdateCoordinator
@@ -28,6 +31,7 @@ _LOGGER = logging.getLogger(__name__)
 PUSH_RETRY_SECONDS = 300
 PUSH_STOP_TIMEOUT_SECONDS = 5
 PUSH_HEALTH_SECONDS = 5
+PUSH_COUNTERS = ("received", "decoded", "decode_errors", "callback_errors")
 # SDK 2.0.0 has no typed auth-fatal subtype and sometimes omits a cause.
 # Match only its two explicit auth markers, never arbitrary fatal error text.
 _AUTH_FATAL_MESSAGES = {
@@ -78,6 +82,7 @@ class EzvizMqttHandler:
         self._stop_task: asyncio.Task | None = None
         self._health_task: asyncio.Task | None = None
         self._worker_futures: set[asyncio.Future] = set()
+        self.last_notification: datetime | None = None
         self._reauth_requested = False
         self._fatal_error_type: str | None = None
         self._fatal_failure_category: str | None = None
@@ -289,30 +294,45 @@ class EzvizMqttHandler:
         _LOGGER.debug("EZVIZ MQTT stopped")
         return True
 
-    def get_diagnostics(self) -> dict:
-        """Only credential-free worker fields; no full tokens or session payload."""
+    async def async_read_health(self) -> dict[str, Any]:
+        """Own the SDK lock-taking read through cancellation and shutdown."""
+        if self._stopping.is_set():
+            return {}
+        return await self._async_run_worker(self.get_diagnostics)
+
+    def get_diagnostics(self) -> dict[str, Any]:
+        """Read only reviewed worker fields and fixed, nonnegative counters."""
         mqtt = self._mqtt
-        if mqtt is None:
-            return {
-                "state": "fatal" if self._fatal_error_type else "unavailable",
-                "reauth_requested": self._reauth_requested,
-                "fatal_error_type": self._fatal_error_type,
-                "fatal_failure_category": self._fatal_failure_category,
-            }
-        allowed = {
-            "state",
-            "worker_alive",
-            "retry_delay_seconds",
-            "attempts",
-            "transient_failures",
-            "last_error_type",
-            "fatal_error_type",
-        }
-        return {
-            **{k: v for k, v in mqtt.get_push_diagnostics().items() if k in allowed},
+        result: dict[str, Any] = {
             "reauth_requested": self._reauth_requested,
             "fatal_failure_category": self._fatal_failure_category,
         }
+        if mqtt is None:
+            result["state"] = "fatal" if self._fatal_error_type else "unavailable"
+            result["fatal_error_type"] = self._fatal_error_type
+            return result
+
+        snapshot = mqtt.get_push_diagnostics(include_delivery=True)
+        for key in (
+            "state",
+            "worker_alive",
+            "retry_delay_seconds",
+            "last_error_type",
+            "fatal_error_type",
+        ):
+            if key in snapshot:
+                result[key] = snapshot[key]
+        for key in ("attempts", "transient_failures"):
+            if type(value := snapshot.get(key)) is int and value >= 0:
+                result[key] = value
+        delivery = snapshot.get("delivery")
+        if isinstance(delivery, dict):
+            result["delivery"] = {
+                key: count
+                for key in (*PUSH_COUNTERS, "callback_attempts")
+                if type(count := delivery.get(key)) is int and count >= 0
+            }
+        return result
 
     def _request_setting_refresh(self, serial: str) -> None:
         """Recheck membership and shutdown on the HA loop, not the MQTT thread."""
@@ -369,7 +389,8 @@ class EzvizMqttHandler:
             # Merge event data into coordinator
             self._coordinator.merge_mqtt_update(serial, event)
 
-            # Fire HA event
+            # Local delivery time, not the vendor timestamp or a status hint.
+            self.last_notification = dt_util.utcnow()
             self._hass.bus.async_fire("ezviz_push_event", event)
 
         # Schedule on HA event loop

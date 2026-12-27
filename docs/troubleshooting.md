@@ -24,6 +24,69 @@ payloads and exception text. HA adds its own system/manifest envelope and filena
 (which can include a device's HA name). Review the complete download before
 sharing it. An unloaded entry returns minimal runtime status, not fresh health.
 
+## Push delivery
+
+For a one-off check, download diagnostics and look under `push`. To track
+changes over time, open **Settings → Devices & services → Entities**, include
+disabled entities and filter by the integration. Seven **disabled-by-default**
+diagnostic sensors belong to the account entry, not to individual cameras.
+Enabling any of them starts one shared local read every 15 seconds. It does
+not contact EZVIZ or change the camera poll interval.
+
+- **Push connection** reports the SDK listener state. Connected does not
+  guarantee that notifications are arriving. A quiet camera is not evidence
+  of a broken connection.
+- **Push messages received** and **Push messages decoded** count SDK traffic,
+  including messages that do not become Home Assistant events. If received
+  rises without decoded, check **Push decode errors**. If decoded rises but
+  events are missing, check **Push callback errors** and the device's
+  notification settings. The download also includes callback attempts.
+- **Last push notification** is when HA last forwarded an `ezviz_push_event`,
+  not the camera's alarm time. It includes repeats, but not device status
+  messages or conflicting device IDs. It stays `unknown` until the first
+  such event. Downloads give only its age in seconds, when known.
+- **Push reconnect attempts** counts SDK connection attempts after the first,
+  not HA's startup retries. Listener totals can reset on reload. A missing
+  count is `unknown`, not zero.
+
+An older image push does not roll back a newer camera alarm, even if
+the newer image has no lens number or layout. If the camera timezone is
+missing or unrecognized, a poll can show host time while a push shows
+camera time. HA does not order those two wall clocks against each other.
+It can still order pushes from the same camera and compare absolute times
+such as UTC timestamps or times with explicit offsets.
+
+Last Motion and the lens preview keep the pushed picture if the poll
+hasn't advanced. When the two clocks can't be compared, HA checks for
+progress against the poll timestamp it saw when the push arrived. If the
+poll switches between host and camera time, the first reading on the new
+clock sets a new baseline. The clock change alone doesn't replace a picture.
+
+Last Motion and each lens separately remember up to 64 distinct image
+message IDs at their latest push timestamp, in memory only. If A and B
+arrive at the same time and a newer poll replaces them, replaying either
+ID cannot restore the old picture, even with a refreshed URL or a change
+in camera timezone. A new ID at that time or the same ID at a later time
+can still supply a new picture. A lens can fall back to its own push if
+the poll has no view for it.
+
+A new push can reuse the previous alarm's URL and lens layout. Last Motion
+fetches the new JPEG on the next request, even if only the message ID
+changed at the same timestamp. Repeated reads, identical pushes and
+timestamp-only updates between ordinary polls reuse the cached JPEG.
+A download from a previous alarm cannot populate the new alarm's cache.
+
+Once a poll clears motion, a repeat of the same camera's message ID and
+timestamp can update details of a still-current picture without triggering
+motion again.
+HA retains the original camera time as well as the normalized instant
+when available, so gaining or losing timezone information does not turn
+a replay into a new alarm or let an older push replace the image.
+This check remembers the last 1,024 distinct motion triggers with a usable
+ID and timestamp per account entry, in memory only. A different ID at the
+same time can still trigger motion. Raw `ezviz_push_event` deliveries are
+not deduplicated; lens and intercom events are handled separately.
+
 ## Common symptoms
 
 | Symptom | What it means / next check |

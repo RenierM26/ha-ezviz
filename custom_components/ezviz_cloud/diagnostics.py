@@ -228,6 +228,8 @@ async def _async_diagnostics(
     else:
         try:
             result["push"] = await hass.async_add_executor_job(push.get_diagnostics)
+            if (received := getattr(push, "last_notification", None)) is not None:
+                result["push"]["last_notification_age_seconds"] = _age(now, received)
         except Exception as error:  # noqa: BLE001 - Report diagnostics failure without losing cached data.
             result["push"] = {
                 "state": "diagnostics_failed",

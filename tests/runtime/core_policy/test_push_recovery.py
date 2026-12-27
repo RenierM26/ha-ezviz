@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator
+from datetime import UTC, datetime
 import json
 from pathlib import Path
 from threading import Event, get_ident
@@ -14,6 +15,7 @@ from custom_components.ezviz_cloud.availability import device_available
 from custom_components.ezviz_cloud.coordinator import EzvizDataUpdateCoordinator
 from custom_components.ezviz_cloud.runtime import RuntimeCleanup
 from pyezvizapi.client import EzvizClient
+from pyezvizapi.devices import camera as sdk_camera
 from pyezvizapi.exceptions import (
     EzvizAuthTokenExpired,
     EzvizPushFatalError,
@@ -375,3 +377,88 @@ async def test_real_worker_retry_wait_is_interrupted_before_http_close(
     previous = handler._task
     handler.async_start()
     assert handler._task is previous
+
+
+async def test_sdk_delivery_and_local_receipt_are_distinct(
+    hass: HomeAssistant, actual_push: PushContext
+) -> None:
+    """Count real decoder callbacks without treating every callback as an HA event."""
+    api, coordinator, _, handler = actual_push
+    await coordinator.async_refresh()
+    handler._coordinator = coordinator
+    sdk = api.get_mqtt_client(on_message_callback=handler._on_message)
+    handler._mqtt = sdk
+    entry = coordinator.config_entry
+    assert entry is not None
+    for body in (
+        b"invalid",
+        b'{"deviceSerial":"OTHER","ext":{"device_serial":"CAM001"}}',
+        b'{"ext":{"x-type":"devStatus","deviceSerial":"CAM001","localIndex":"0","key":"switch_1","value":true}}',
+    ):
+        await hass.async_add_executor_job(sdk._handle_payload, body)
+    await hass.async_block_till_done()
+    assert handler.last_notification is None
+
+    before = datetime.now(UTC)
+    await hass.async_add_executor_job(
+        sdk._handle_payload,
+        b'{"alert":"PRIVATE_MESSAGE","ext":{"channel_type":1,"device_serial":"CAM001","time":"2020-01-01 00:00:00"}}',
+    )
+    await hass.async_block_till_done()
+    assert handler.last_notification is not None
+    assert before <= handler.last_notification <= datetime.now(UTC)
+    report = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    push = report["push"]
+    assert push["delivery"]["decoded"] == 3
+    assert push["delivery"]["decode_errors"] == 1
+    assert push["delivery"]["callback_attempts"] == 3
+    assert push["delivery"]["callback_errors"] == 0
+    assert push["last_notification_age_seconds"] >= 0
+    assert "PRIVATE_MESSAGE" not in json.dumps(push)
+    assert handler.last_notification.isoformat() not in json.dumps(push)
+
+
+async def test_push_camera_clock_does_not_compete_with_sdk_host_clock(
+    hass: HomeAssistant, actual_push: PushContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 07:02 New York push follows a 12:00 UTC poll with no camera zone."""
+    api, coordinator, _, handler = actual_push
+    # Model a UTC host regardless of the timezone of the machine running pytest.
+    # The real SDK renders the epoch as a wall clock without a UTC suffix.
+    monkeypatch.setattr(sdk_camera, "parse_timezone_value", lambda _zone: UTC)
+    message = {
+        "deviceSerial": "CAM001",
+        "time": 1579089600000,
+        "pic": "https://images.example.invalid/poll",
+    }
+    monkeypatch.setattr(
+        api, "get_device_messages_list", lambda **_kwargs: {"messages": [message]}
+    )
+    await coordinator.async_refresh()
+    row = coordinator.data["CAM001"]
+    assert row.get("cam_timezone") is None
+    assert row["last_alarm_time"] == "2020-01-15 12:00:00"
+    assert row["Motion_Trigger"] is False
+
+    handler._coordinator = coordinator
+    sdk = api.get_mqtt_client(on_message_callback=handler._on_message)
+    handler._mqtt = sdk
+    raw: list[str] = []
+    remove = hass.bus.async_listen(
+        "ezviz_push_event", lambda evt: raw.append(evt.data["ext"]["msgId"])
+    )
+    try:
+        await hass.async_add_executor_job(
+            sdk._handle_payload,
+            b'{"ext":{"device_serial":"CAM001","channel_type":1,"channel_no":1,'
+            b'"time":"2020-01-15 07:02:00","msgId":"newer","alert_type_code":10002,'
+            b'"image":"https://images.example.invalid/newer"}}',
+        )
+        await hass.async_block_till_done()
+        assert raw == ["newer"]
+        assert coordinator.data["CAM001"]["Motion_Trigger"] is True
+        assert coordinator.data["CAM001"]["last_alarm_time"] == "2020-01-15 07:02:00"
+        assert coordinator.last_motion_source("CAM001").url.endswith("/newer")
+        assert coordinator.inventory_data["CAM001"]["Motion_Trigger"] is False
+    finally:
+        remove()

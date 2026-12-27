@@ -432,6 +432,38 @@
       }
     },
     "sensor": {
+      "push_connection": {
+        "name": "Push connection",
+        "state": {
+          "idle": "Idle",
+          "starting": "Starting",
+          "connecting": "Connecting",
+          "connected": "Connected",
+          "retry_wait": "Waiting to retry",
+          "stopping": "Stopping",
+          "stopped": "Stopped",
+          "fatal": "Failed",
+          "disconnected": "Disconnected"
+        }
+      },
+      "push_last_notification": {
+        "name": "Last push notification"
+      },
+      "push_received": {
+        "name": "Push messages received"
+      },
+      "push_decoded": {
+        "name": "Push messages decoded"
+      },
+      "push_decode_errors": {
+        "name": "Push decode errors"
+      },
+      "push_callback_errors": {
+        "name": "Push callback errors"
+      },
+      "push_reconnect_attempts": {
+        "name": "Push reconnect attempts"
+      },
       "battery_charge_state": {
         "name": "Battery charge state",
         "state": {

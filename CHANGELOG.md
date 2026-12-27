@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Protect camera alarm and motion state from delayed image pushes, even
+  without a lens number. Do not reject a camera-local alarm based on an
+  unrelated host clock. Last Motion and lens previews keep the pushed
+  picture across unchanged polls. Preserve push ordering and replay
+  detection when the camera timezone appears or disappears. Replays can
+  add details to the current picture without reactivating motion. Once a
+  newer poll takes over, Last Motion and each lens ignore replays of
+  earlier images even when several shared one timestamp. New IDs and
+  later uses of the same ID still work. Raw events, lens events and
+  intercom events keep their own delivery rules.
+- Refresh Last Motion when a new push reuses the previous image URL and
+  lens layout. A late download from an earlier alarm can no longer fill
+  the new alarm's cache.
+- Add [push delivery diagnostics](docs/troubleshooting.md#push-delivery)
+  and seven optional account-level sensors. These read local counters and
+  connection state without polling devices.
+
 - Add optional cloud connectivity, network diagnostics on bulbs/plugs and
   indoor monitors, and read-only contact/siren setting diagnostics. Camera
   network sensors can appear after a later poll, using their existing
@@ -11,7 +28,7 @@
   `unavailable` on Ethernet instead of stale wireless values. Otherwise,
   missing telemetry on a current online camera remains `unknown`. Update
   [automations that use those states](docs/capability-coverage.md#automation-compatibility).
-- **Breaking:** [Alarm and call push switches](docs/capability-coverage.md#push-notification-switches)
+- **Breaking:** [Alarm, call and offline notification switches](docs/capability-coverage.md#push-notification-switches)
   appear only after the camera reports the matching setting, excluding
   reported shared cameras. Calls require doorbell talk (101), not alarm
   voice (7). After startup or reload, unsupported saved switches can be

@@ -18,6 +18,8 @@ from .test_local_rtsp import state
 @pytest.mark.parametrize("shutdown", [False, True])
 async def test_cloud_publication_does_not_wait_for_blocked_lan(hass, monkeypatch, reachable, shutdown):  # noqa: PLR0915 - Complete setup/worker/unload lifecycle.
     entry, api, account, *_ = entities(hass)
+    # Exercise a real observed cloud control, not an unavailable placeholder.
+    account.data["CAM001"]["deviceInfos"] = {"offlineNotify": 0}
     account.data = {f"CAM00{n}": {**account.data["CAM001"], "switches": {1: 0}} for n in [1, 2, 3]}
     entry.runtime_data = SimpleNamespace(coordinator=account)
     hass.config_entries.async_update_entry(entry, options={"cameras": {serial: CONFIG for serial in account.data}})
@@ -51,6 +53,7 @@ async def test_cloud_publication_does_not_wait_for_blocked_lan(hass, monkeypatch
         cloud = [entity for entity in added if isinstance(entity, switch.EzvizSwitch)]
         local_entities = [entity for entity in added if isinstance(entity, switch.EzvizRtspSwitch)]
         assert cloud and len(local_entities) == 3
+        assert any(e.available and e.is_on is False for e in cloud)
         assert all(not entity.available and entity.is_on is None for entity in local_entities)
         client.services_switch_state.assert_not_called()
         assert await asyncio.to_thread(entered.wait, 2)

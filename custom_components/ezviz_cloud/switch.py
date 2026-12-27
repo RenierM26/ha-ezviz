@@ -616,17 +616,6 @@ _STATIC_SWITCHES: tuple[EzvizSwitchEntityDescription, ...] = (
         method=lambda client, serial, enable: client.set_video_enc(serial, enable),
     ),
     EzvizSwitchEntityDescription(
-        key="offline_notify",
-        translation_key="offline_notify",
-        entity_category=EntityCategory.CONFIG,
-        observed_value_fn=lambda d: _notification_observation(
-            d, "deviceInfos", "offlineNotify"
-        ),
-        method=lambda client, serial, enable: client.set_offline_notification(
-            serial, enable
-        ),
-    ),
-    EzvizSwitchEntityDescription(
         key="motion_detection",
         translation_key="motion_detection",
         supported_ext_key=str(SupportExt.SupportDefence.value),
@@ -690,7 +679,19 @@ INTELLIGENT_APP_DESCRIPTIONS: tuple[EzvizSwitchEntityDescription, ...] = tuple(
 )
 
 
-_PUSH_SWITCHES = (
+_NOTIFICATION_SWITCHES = (
+    EzvizSwitchEntityDescription(
+        key="offline_notify",
+        translation_key="offline_notify",
+        entity_category=EntityCategory.CONFIG,
+        is_supported_fn=_not_reported_shared,
+        observed_value_fn=lambda d: _notification_observation(
+            d, "deviceInfos", "offlineNotify"
+        ),
+        method=lambda client, serial, enable: client.set_offline_notification(
+            serial, enable
+        ),
+    ),
     EzvizSwitchEntityDescription(
         key="push_notify_alarm",
         translation_key="push_notify_alarm",
@@ -723,7 +724,7 @@ _HUMAN_ACTIVATED_LIGHT = EzvizSwitchEntityDescription(
     channel_switch=DeviceSwitchType.DEVICE_HUMAN_RELATE_LIGHT,
 )
 _SETUP_SWITCHES = _STATIC_SWITCHES + INTELLIGENT_APP_DESCRIPTIONS
-SWITCHES = (*_SETUP_SWITCHES, *_PUSH_SWITCHES, _HUMAN_ACTIVATED_LIGHT)
+SWITCHES = (*_SETUP_SWITCHES, *_NOTIFICATION_SWITCHES, _HUMAN_ACTIVATED_LIGHT)
 
 
 async def async_setup_entry(
@@ -759,7 +760,7 @@ async def async_setup_entry(
 
     registry = er.async_get(hass)
 
-    def push_switch(
+    def notification_switch(
         serial: str,
         _data: dict[str, Any],
         existing: EzvizSwitch | None,
@@ -779,12 +780,12 @@ async def async_setup_entry(
         entity = EzvizSwitch(coordinator, serial, description)
         return entity if entity.available else None
 
-    for description in _PUSH_SWITCHES:
+    for description in _NOTIFICATION_SWITCHES:
         async_add_camera_inventory_entities(
             coordinator,
             entry,
             async_add_entities,
-            partial(push_switch, description=description),
+            partial(notification_switch, description=description),
         )
 
     def human_light(

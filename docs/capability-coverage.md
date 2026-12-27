@@ -52,18 +52,20 @@ a usable Wi-Fi state, or use the network type entity to detect Ethernet.
 notification** appear under **Configuration** on the device page. Their
 entity IDs are unchanged.
 
-At setup, after a reload and on later account polls, EZVIZ only adds an
-alarm or call switch if the camera is online, current and not reported as
+At setup, after a reload and on later account polls, EZVIZ only adds
+these switches if the camera is online, current and not reported as
 shared with the account. Even a saved switch needs its own setting:
 
 | Switch | Required observation |
 | --- | --- |
 | Alarm push notification | `NODISTURB.alarmEnable`. Alarm sound and motion detection are separate controls. |
 | Call push notification | `NODISTURB.callingEnable` and a positive decimal `supportExt[101]` (doorbell talk). Alarm voice (`7`) alone does not qualify. The app excludes `VideocallCamera` from this control. |
+| Offline notification | `deviceInfos.offlineNotify`. No doorbell or alarm capability is required. |
 
-These are **Do Not Disturb** flags: `0` means notifications are on and `1`
-means off. Only booleans, integer 0/1 and the exact strings `"0"` and `"1"`
-are accepted. Neither the general `NODISTURB.enable` flag nor the other
+Alarm and call use **Do Not Disturb** flags: `0` means notifications are on
+and `1` means off. Offline notification is **not inverted**: `0` is off and
+`1` is on. All three accept only booleans, integer 0/1 and the exact strings
+`"0"` and `"1"`. Neither the general `NODISTURB.enable` flag nor a different
 switch's value is a substitute.
 
 If a saved switch doesn't qualify at startup or reload, EZVIZ leaves its
@@ -76,9 +78,10 @@ without a reload, reusing its ID if you kept the entry.
 
 If a switch loses its setting or eligibility **after** EZVIZ has added it,
 it stays loaded, reports `unavailable` and rejects writes until it qualifies
-again. Guard automation actions against unavailable switches. Offline
-notification remains a separate, non-inverted setting: `"0"` is off, and
-missing or invalid readings make it unavailable.
+again. Guard automation actions against unavailable switches. To control
+a configuration switch, target its entity ID directly rather than assuming
+a device or area target includes it. This does not change the separate
+channel-level offline notification control.
 
 ## What remains gated
 

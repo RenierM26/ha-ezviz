@@ -4,13 +4,15 @@ import asyncio
 from collections.abc import AsyncIterator, Coroutine
 from copy import deepcopy
 from datetime import timedelta
+import json
 import logging
+from threading import get_ident
 from types import SimpleNamespace
 from typing import Any, cast
 from urllib.parse import urlsplit
 
 import custom_components
-from custom_components.ezviz_cloud import binary_sensor, sensor, switch
+from custom_components.ezviz_cloud import binary_sensor, mqtt, sensor, switch
 from custom_components.ezviz_cloud.const import DOMAIN
 from custom_components.ezviz_cloud.coordinator import EzvizDataUpdateCoordinator
 from pyezvizapi.devices.snapshot import DeviceCapabilities, PlugState
@@ -863,9 +865,14 @@ async def test_push_switches_require_independent_observations_and_survive_reload
     platform = await install(hass, account, platforms, "switch")
     assert lookup(first[0]) is None
     assert lookup(second[0]) is None
+    assert lookup("offline_notify") is None
 
+    camera["deviceInfos"]["offlineNotify"] = "1"
     camera["NODISTURB"] = {first[1]: 0}
     await poll(hass, account)
+    offline_id = lookup("offline_notify")
+    assert offline_id is not None
+    assert hass.states.get(offline_id).state == "on"
     first_id = lookup(first[0])
     assert first_id is not None
     assert hass.states.get(first_id).state == "on"
@@ -885,6 +892,7 @@ async def test_push_switches_require_independent_observations_and_survive_reload
     await platform.async_reset()
     await entry._async_process_on_unload(hass)
     camera["NODISTURB"] = {"enable": 0}
+    del camera["deviceInfos"]["offlineNotify"]
     camera["deviceInfos"]["supportExt"] = {}
     reloaded = EzvizDataUpdateCoordinator(
         hass, config_entry=entry, api=api, api_timeout=2
@@ -893,7 +901,11 @@ async def test_push_switches_require_independent_observations_and_survive_reload
     try:
         await poll(hass, reloaded)
         reloaded_platform = await install(hass, reloaded, platforms, "switch")
-        for key, entity_id in ((first[0], first_id), (second[0], second_id)):
+        for key, entity_id in (
+            (first[0], first_id),
+            (second[0], second_id),
+            ("offline_notify", offline_id),
+        ):
             assert lookup(key) == entity_id
             assert entity_id not in reloaded_platform.entities
             state = hass.states.get(entity_id)
@@ -902,8 +914,10 @@ async def test_push_switches_require_independent_observations_and_survive_reload
 
         camera["deviceInfos"]["supportExt"] = {"101": 1}
         camera["NODISTURB"] = {first[1]: 1, second[1]: 0}
+        camera["deviceInfos"]["offlineNotify"] = "0"
         await poll(hass, reloaded)
-        assert {first_id, second_id} <= reloaded_platform.entities.keys()
+        assert {first_id, second_id, offline_id} <= reloaded_platform.entities.keys()
+        assert hass.states.get(offline_id).state == "off"
         assert hass.states.get(first_id).state == "off"
         assert hass.states.get(second_id).state == "on"
         assert len(calls) == 5
@@ -911,7 +925,9 @@ async def test_push_switches_require_independent_observations_and_survive_reload
         await reloaded.async_close()
 
 
-@pytest.mark.parametrize("key", ["push_notify_alarm", "push_notify_call"])
+@pytest.mark.parametrize(
+    "key", ["push_notify_alarm", "push_notify_call", "offline_notify"]
+)
 async def test_unsupported_saved_push_switch_can_be_removed(
     hass: HomeAssistant,
     account: EzvizDataUpdateCoordinator,
@@ -946,6 +962,7 @@ async def test_unsupported_saved_push_switch_can_be_removed(
 
     camera["deviceInfos"]["supportExt"] = {"101": "1"}
     camera["NODISTURB"]["alarmEnable"] = 0
+    camera["deviceInfos"]["offlineNotify"] = "1"
     await poll(hass, account)
     discovered = registry.async_get_entity_id("switch", DOMAIN, unique_id)
     assert discovered in platform.entities
@@ -1007,6 +1024,7 @@ async def test_push_switches_skip_shared_cameras_and_foreign_registry_rows(
     """Do not adopt another entry's IDs or create controls for a shared device."""
     _, records, _ = producer
     camera = records["CAM001"]
+    camera["deviceInfos"]["offlineNotify"] = "1"
     camera["deviceInfos"]["supportExt"] = {"101": 1}
     camera["resourceInfos"] = [{"deviceSerial": "CAM001", "shareType": 2}]
     camera["NODISTURB"] = {"alarmEnable": 1, "callingEnable": 0}
@@ -1019,26 +1037,40 @@ async def test_push_switches_skip_shared_cameras_and_foreign_registry_rows(
     foreign = registry.async_get_or_create(
         "switch", DOMAIN, "CAM002_push_notify_alarm", config_entry=other
     )
+    foreign_offline = registry.async_get_or_create(
+        "switch", DOMAIN, "CAM002_offline_notify", config_entry=other
+    )
     await poll(hass, account)
     platform = await install(hass, account, platforms, "switch")
+    assert foreign_offline.entity_id not in platform.entities
+    assert (
+        registry.async_get(foreign_offline.entity_id).config_entry_id == other.entry_id
+    )
     assert foreign.entity_id not in platform.entities
     assert registry.async_get(foreign.entity_id).config_entry_id == other.entry_id
-    for key in ("push_notify_alarm", "push_notify_call"):
+    for key in ("push_notify_alarm", "push_notify_call", "offline_notify"):
         assert registry.async_get_entity_id("switch", DOMAIN, f"CAM001_{key}") is None
 
     camera["resourceInfos"] = [{"deviceSerial": "CAM001", "shareType": 1}]
     records["CAM002"]["NODISTURB"] = {"alarmEnable": 0}
     await poll(hass, account)
+    assert foreign_offline.entity_id not in platform.entities
+    assert (
+        registry.async_get(foreign_offline.entity_id).config_entry_id == other.entry_id
+    )
     assert foreign.entity_id not in platform.entities
     assert registry.async_get(foreign.entity_id).config_entry_id == other.entry_id
     alarm = registry.async_get_entity_id("switch", DOMAIN, "CAM001_push_notify_alarm")
     call = registry.async_get_entity_id("switch", DOMAIN, "CAM001_push_notify_call")
+    offline = registry.async_get_entity_id("switch", DOMAIN, "CAM001_offline_notify")
+    assert hass.states.get(offline).state == "on"
     assert hass.states.get(alarm).state == "off"
     assert hass.states.get(call).state == "on"
     camera["resourceInfos"][0]["shareType"] = "2"
     await poll(hass, account)
     assert hass.states.get(alarm).state == "unavailable"
     assert hass.states.get(call).state == "unavailable"
+    assert hass.states.get(offline).state == "unavailable"
 
 
 @pytest.mark.parametrize(
@@ -1110,14 +1142,16 @@ async def test_legacy_notifications_require_valid_raw_observation_and_recheck_wr
     monkeypatch.setattr(api, "_request_json", request)
     await poll(hass, account)
     platform = await install(hass, account, platforms, "switch")
-    if key != "offline_notify":
-        # Saved push switches must qualify before testing loss of their setting.
-        assert entity_id not in platform.entities
-        camera[section][raw_key] = 0
-        await poll(hass, account)
-        assert hass.states.get(entity_id).state == "on"
-        del camera[section][raw_key]
-        await poll(hass, account)
+    # A saved ID alone must not provide a switch, even on a later invalid poll.
+    assert entity_id not in platform.entities
+    camera[section][raw_key] = "false"
+    await poll(hass, account)
+    assert entity_id not in platform.entities
+    camera[section][raw_key] = 0
+    await poll(hass, account)
+    assert hass.states.get(entity_id).state == ("on" if inverted else "off")
+    del camera[section][raw_key]
+    await poll(hass, account)
     ent = platform.entities[entity_id]
     assert (
         er.async_get(hass).async_get(entity_id).entity_category is EntityCategory.CONFIG
@@ -1178,3 +1212,132 @@ async def test_legacy_notifications_require_valid_raw_observation_and_recheck_wr
             await pending
         assert len(sent) == 2
         assert hass.states.get(entity_id).state == "unavailable"
+
+
+PUSH_METRICS = (
+    "push_connection",
+    "push_last_notification",
+    "push_received",
+    "push_decoded",
+    "push_decode_errors",
+    "push_callback_errors",
+    "push_reconnect_attempts",
+)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_push_metrics_are_opt_in_account_scoped_and_private(
+    hass: HomeAssistant,
+    account: EzvizDataUpdateCoordinator,
+    platforms: list[EntityPlatform],
+    producer: Producer,
+    enabled: bool,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One worker sample for all enabled metrics; no poll or network dependency."""
+    api, _, calls = producer
+    entry = account.config_entry
+    assert entry is not None
+    await poll(hass, account)
+    handler = mqtt.EzvizMqttHandler(hass, api, entry.entry_id)
+    handler._coordinator = account
+    entry.runtime_data.push = handler
+    samples: list[int] = []
+    snapshot: dict[str, Any] = {
+        "state": "connected",
+        "attempts": 3,
+        "session": {"secret": "PRIVATE_SESSION"},
+        "delivery": {
+            "received": 16,
+            "decoded": 10,
+            "decode_errors": 2,
+            "callback_errors": 1,
+            "unknown": "PRIVATE_TOPIC",
+        },
+    }
+
+    def diagnostics(*, include_delivery: bool) -> dict[str, Any]:
+        assert include_delivery is True
+        samples.append(get_ident())
+        if not snapshot:
+            raise OSError("PRIVATE_FAILURE")
+        return snapshot
+
+    handler._mqtt = SimpleNamespace(get_push_diagnostics=diagnostics)
+    registry = er.async_get(hass)
+    if enabled:
+        for key in PUSH_METRICS:
+            enable(hass, account, "sensor", f"{entry.entry_id}_{key}")
+    platform = await install(hass, account, platforms, "sensor")
+    ids = {}
+    for key in PUSH_METRICS:
+        entity_id = registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{entry.entry_id}_{key}"
+        )
+        assert entity_id is not None
+        ids[key] = entity_id
+        row = registry.async_get(entity_id)
+        assert row.config_entry_id == entry.entry_id
+        assert row.device_id is None
+        assert row.entity_category is EntityCategory.DIAGNOSTIC
+        assert row.disabled is not enabled
+        assert (entity_id in platform.entities) is enabled
+    assert not samples
+    if not enabled:
+        return
+
+    metrics = platform.entities[ids["push_connection"]].coordinator
+    assert metrics is not account
+    assert metrics._unsub_refresh is not None
+    account.last_update_success = False
+    await metrics.async_refresh()
+    assert len(samples) == 1 and samples[0] != get_ident()
+    assert len(calls) == 1
+    assert [hass.states.get(ids[key]).state for key in PUSH_METRICS] == [
+        "connected",
+        "unknown",
+        "16",
+        "10",
+        "2",
+        "1",
+        "2",
+    ]
+    report = await hass.async_add_executor_job(handler.get_diagnostics)
+    assert "PRIVATE_" not in json.dumps(report)
+    assert not account.last_update_success
+
+    await hass.async_add_executor_job(
+        handler._on_message, {"ext": {"device_serial": "CAM001", "channel_type": 1}}
+    )
+    await hass.async_block_till_done()
+    snapshot.update(
+        state="retry_wait",
+        attempts=1,
+        delivery={"decoded": True, "received": -1, "callback_errors": "PRIVATE_VALUE"},
+    )
+    await metrics.async_refresh()
+    assert hass.states.get(ids["push_connection"]).state == "retry_wait"
+    assert hass.states.get(ids["push_reconnect_attempts"]).state == "0"
+    assert hass.states.get(ids["push_last_notification"]).state != "unknown"
+    for key in (
+        "push_decoded",
+        "push_received",
+        "push_callback_errors",
+        "push_decode_errors",
+    ):
+        assert hass.states.get(ids[key]).state == "unknown"
+    assert "PRIVATE_" not in json.dumps(
+        await hass.async_add_executor_job(handler.get_diagnostics)
+    )
+
+    snapshot.clear()
+    await metrics.async_refresh()
+    assert hass.states.get(ids["push_connection"]).state == "unavailable"
+    assert "PRIVATE_" not in caplog.text
+    snapshot.update(state="connected", attempts=2, delivery={"decoded": 11})
+    await metrics.async_refresh()
+    assert hass.states.get(ids["push_connection"]).state == "connected"
+    assert hass.states.get(ids["push_decoded"]).state == "11"
+    assert len(calls) == 1
+    await platform.async_reset()
+    assert metrics._unsub_refresh is None

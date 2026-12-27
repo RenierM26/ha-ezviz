@@ -30,6 +30,7 @@ def integration(monkeypatch):
         "homeassistant.helpers.storage",
         "homeassistant.helpers.service",
         "homeassistant.helpers.typing",
+        "homeassistant.util",
         "push_test.const",
         "push_test.coordinator",
         "push_test.views",
