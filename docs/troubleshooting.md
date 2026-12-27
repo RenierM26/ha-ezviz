@@ -70,6 +70,12 @@ in camera timezone. A new ID at that time or the same ID at a later time
 can still supply a new picture. A lens can fall back to its own push if
 the poll has no view for it.
 
+A new push can reuse the previous alarm's URL and lens layout. Last Motion
+fetches the new JPEG on the next request, even if only the message ID
+changed at the same timestamp. Repeated reads, identical pushes and
+timestamp-only updates between ordinary polls reuse the cached JPEG.
+A download from a previous alarm cannot populate the new alarm's cache.
+
 Once a poll clears motion, a repeat of the same camera's message ID and
 timestamp can update details of a still-current picture without triggering
 motion again.

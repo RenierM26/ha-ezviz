@@ -3324,3 +3324,190 @@ async def test_same_time_image_multiple_poll_takeovers(
                 assert coordinator.data["CAM001"]["Motion_Trigger"] is False
     finally:
         await coordinator.async_close()
+
+
+@pytest.mark.parametrize(
+    ("first_id", "next_id", "minute", "tagged"),
+    [
+        ("A", "B", 4, True),
+        ("A", "A", 4, True),
+        ("A", "B", 2, True),
+        ("A", "A", 4, False),
+        (None, None, 4, False),
+    ],
+)
+async def test_last_motion_reused_url_refreshes_once(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    first_id: str | None,
+    next_id: str | None,
+    minute: int,
+    tagged: bool,
+) -> None:
+    """New push, same URL and selection: replace the JPEG, not on repeat reads."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+    row = _alarm_poll(coordinator, monkeypatch, stamp="2026-11-08 12:00:00")
+    await coordinator.async_refresh()
+    url = "https://images.example.invalid/reused"
+    older, newer, sibling = jpeg("red"), jpeg("blue"), jpeg("green")
+
+    def push(message_id: str | None, at: int) -> None:
+        ext: dict[str, object] = {
+            "image": url,
+            "time": f"2026-11-08 12:{at:02}:00",
+            "alert_type_code": 10002,
+        }
+        if message_id is not None:
+            ext["msgId"] = message_id
+        if tagged:
+            ext.update(channel_type=1, channel_no=1, customerInfo={"jointChan": [2, 1]})
+        coordinator.merge_mqtt_update("CAM001", {"ext": ext})
+
+    def response(frame: bytes) -> httpx.Response:
+        if tagged:
+            frame = b"mutichhikpic\x81\xfe" + b"".join(
+                pack(">HHII", number, 0xCAFE, 4 + len(body), len(body)) + body
+                for number, body in ((2, sibling), (1, frame))
+            )
+        return httpx.Response(200, content=frame)
+
+    push(first_id, 2)
+    target = image.EzvizLastMotion(hass, coordinator, "CAM001", {})
+    platform = await add(hass, target, "image")
+    fetch = AsyncMock(side_effect=[response(older), response(newer)])
+    monkeypatch.setattr(target, "_fetch_url", fetch)
+    try:
+        assert await target.async_image() == older
+        push(first_id, 2)
+        assert await target.async_image() == older
+        fetch.assert_awaited_once_with(url)
+
+        push(next_id, minute)
+        assert await target.async_image() == newer
+        assert await target.async_image() == newer
+        push(next_id, minute)
+        await coordinator.async_refresh()  # stale poll
+        assert await target.async_image() == newer
+        row.update(last_alarm_pic=url, last_alarm_time=f"2026-11-08 12:{minute:02}:00")
+        await coordinator.async_refresh()  # confirming poll
+        assert await target.async_image() == newer
+        assert fetch.await_count == 2
+    finally:
+        await platform.async_reset()
+        await coordinator.async_close()
+
+
+async def test_last_motion_reused_url_fences_in_flight_download(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A late response from the previous alarm must not fill the new cache."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+    _alarm_poll(coordinator, monkeypatch, stamp="2026-11-08 12:00:00")
+    await coordinator.async_refresh()
+    target = image.EzvizLastMotion(hass, coordinator, "CAM001", {})
+    platform = await add(hass, target, "image")
+    started, release = asyncio.Event(), asyncio.Event()
+    older, newer = jpeg("red"), jpeg("blue")
+
+    async def fetch(_url: str) -> httpx.Response:
+        if not started.is_set():
+            started.set()
+            await release.wait()
+            return httpx.Response(200, content=older)
+        return httpx.Response(200, content=newer)
+
+    download = AsyncMock(side_effect=fetch)
+    monkeypatch.setattr(target, "_fetch_url", download)
+    _push_image_id(coordinator, "A", path="reused")
+    old = asyncio.create_task(target.async_image())
+    try:
+        await asyncio.wait_for(started.wait(), 3)
+        _push_image_id(coordinator, "A", minute=4, path="reused")
+        release.set()
+        assert await old is None
+        assert await asyncio.gather(target.async_image(), target.async_image()) == [
+            newer,
+            newer,
+        ]
+        assert await target.async_image() == newer
+        assert download.await_count == 2
+    finally:
+        release.set()
+        await old
+        await platform.async_reset()
+        await coordinator.async_close()
+
+
+async def test_last_motion_reused_url_replays_across_zone_changes(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A different clock representation is not evidence of new JPEG bytes."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+    row = _alarm_poll(coordinator, monkeypatch, stamp="2026-11-08 12:00:00")
+    await coordinator.async_refresh()
+    target = image.EzvizLastMotion(hass, coordinator, "CAM001", {})
+    platform = await add(hass, target, "image")
+    frame = jpeg("blue")
+    fetch = AsyncMock(return_value=httpx.Response(200, content=frame))
+    monkeypatch.setattr(target, "_fetch_url", fetch)
+    try:
+        _push_image_id(coordinator, "A")
+        assert await target.async_image() == frame
+        for zone in ("Africa/Johannesburg", None):
+            row["cam_timezone"] = zone
+            await coordinator.async_refresh()
+            _push_image_id(coordinator, "A")
+            assert await target.async_image() == frame
+            assert not coordinator.data["CAM001"]["Motion_Trigger"]
+        fetch.assert_awaited_once()
+    finally:
+        await platform.async_reset()
+        await coordinator.async_close()
+
+
+async def test_last_motion_reused_url_late_lens_cannot_join_old_request(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two entities' local cache generations can coincide for different alarms."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+    _alarm_poll(coordinator, monkeypatch, stamp="2026-11-08 12:00:00")
+    await coordinator.async_refresh()
+    first = image.EzvizLastMotion(hass, coordinator, "CAM001", {}, lens_total=2)
+    platforms = [await add(hass, first, "image")]
+    started, release = asyncio.Event(), asyncio.Event()
+    old_frame, new_frame = jpeg("red"), jpeg("blue")
+
+    async def fetch(_url: str) -> httpx.Response:
+        if not started.is_set():
+            started.set()
+            await release.wait()
+            frame = old_frame
+        else:
+            frame = new_frame
+        body = b"mutichhikpic\x81\xfe" + b"".join(
+            pack(">HHII", channel, 0xCAFE, 4 + len(frame), len(frame)) + frame
+            for channel in (1, 2)
+        )
+        return httpx.Response(200, content=body)
+
+    monkeypatch.setattr(first, "_fetch_url", fetch)
+    _push_image_id(coordinator, "A", path="reused")
+    old = asyncio.create_task(first.async_image())
+    try:
+        await asyncio.wait_for(started.wait(), 3)
+        second = image.EzvizLastMotion(
+            hass, coordinator, "CAM001", {}, lens_index=2, lens_total=2
+        )
+        platforms.append(await add(hass, second, "image"))
+        monkeypatch.setattr(second, "_fetch_url", fetch)
+        _push_image_id(coordinator, "B", minute=4, path="reused")
+        assert await asyncio.wait_for(second.async_image(), 3) == new_frame
+        release.set()
+        assert await old is None
+        assert await second.async_image() == new_frame
+    finally:
+        release.set()
+        await old
+        for platform in platforms:
+            await platform.async_reset()
+        await coordinator.async_close()

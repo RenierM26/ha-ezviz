@@ -12,6 +12,9 @@
   earlier images even when several shared one timestamp. New IDs and
   later uses of the same ID still work. Raw events, lens events and
   intercom events keep their own delivery rules.
+- Refresh Last Motion when a new push reuses the previous image URL and
+  lens layout. A late download from an earlier alarm can no longer fill
+  the new alarm's cache.
 - Add [push delivery diagnostics](docs/troubleshooting.md#push-delivery)
   and seven optional account-level sensors. These read local counters and
   connection state without polling devices.

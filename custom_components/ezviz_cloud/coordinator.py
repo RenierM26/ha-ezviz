@@ -107,6 +107,7 @@ class MotionSource:
     message_id: str | None = field(default=None, repr=False)
     superseded: bool = False
     image_ids: _ImageIds = field(default_factory=_ImageIds, repr=False)
+    revision: int = 0
 
 
 def _image_offset(value: object) -> tzinfo | None:
@@ -276,6 +277,7 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
         self.channel_images: dict[tuple[str, str], PushedChannelImage] = {}
         self._image_zones: dict[str, tzinfo] = {}
         self._motion_pushes: dict[str, MotionSource] = {}
+        self._motion_image_revision = 0
         self._motion_triggers: OrderedDict[_MotionKey, _MotionKey] = OrderedDict()
         self._motion_instants: set[_MotionKey] = set()
         self._channel_image_revision = 0
@@ -714,10 +716,11 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
         # Raw, intercom and per-lens occurrences are independent of the latest
         # device alarm. A different lens can have a new event for that lens
         # even when the device has already reported a newer alarm elsewhere.
+        previous_motion = self._motion_pushes.get(serial)
         motion_ids = _next_image_ids(
             stamp,
             original,
-            self._motion_pushes.get(serial),
+            previous_motion,
             message_id=message_id,
             url=ext["image"],
         )
@@ -739,6 +742,22 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
             or picture.customer_info is None
         ):
             return
+        # A new alarm may reuse both the URL and the lens layout. Keep its
+        # identity independent of poll timestamps and motion trigger history.
+        if (
+            previous_motion is not None
+            and not previous_motion.superseded
+            and (
+                original == previous_motion.original_time
+                or (stamp is not None and stamp == previous_motion.source_time)
+            )
+            and (message_id is None or message_id in previous_motion.image_ids.recent)
+        ):
+            revision = previous_motion.revision
+        else:
+            self._motion_image_revision += 1
+            revision = self._motion_image_revision
+
         # Legacy images without a channel/layout still carry an alarm time.
         # Keep that ordering evidence even when a poll later clears motion.
         self._motion_pushes[serial] = MotionSource(
@@ -749,6 +768,7 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
             original_time=original,
             message_id=message_id,
             image_ids=motion_ids,
+            revision=revision,
         )
         changes = {
             "last_alarm_type_code": ext.get("alert_type_code"),
@@ -763,7 +783,10 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
             and not self._motion_replayed(serial, message_id, original, stamp)
         ):
             changes["Motion_Trigger"] = True
-        if all(self.data[serial].get(key) == value for key, value in changes.items()):
+        # The new message ID can be the only difference at the same second.
+        if all(current.get(key) == value for key, value in changes.items()):
+            if previous_motion is None or previous_motion.revision != revision:
+                self.async_update_listeners()
             return
         snapshot = dict(self.data)
         snapshot[serial] = deepcopy(self.data[serial])

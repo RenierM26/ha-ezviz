@@ -241,6 +241,7 @@ class EzvizLastMotion(EzvizEntity, ImageEntity):
         self.entity_description = IMAGE_TYPE
         self._primary_seen = False
         source = coordinator.last_motion_source(serial)
+        self._motion_revision = source.revision
         self._picture: AlarmPicture | None = source.picture
         self._picture_channel = self._alarm_channel(source.picture)
         self._attr_image_url = source.url
@@ -286,6 +287,7 @@ class EzvizLastMotion(EzvizEntity, ImageEntity):
             self.entity_description.key,
             url,
             password,
+            self._motion_revision,
             self._image_generation,
         )
         if response := await self.coordinator.async_image_download(
@@ -331,7 +333,7 @@ class EzvizLastMotion(EzvizEntity, ImageEntity):
 
     @override
     async def async_image(self) -> bytes | None:
-        """Reject downloads superseded by a capture, alarm URL or key update."""
+        """Reject downloads superseded by a capture, alarm or key update."""
         if self.coordinator.shutting_down:
             return None
         self._sync_encryption_key()
@@ -420,14 +422,16 @@ class EzvizLastMotion(EzvizEntity, ImageEntity):
         )
 
     def _sync_image_url(self) -> None:
-        """Invalidate on selection changes but not on timestamp-only updates."""
+        """Refresh for a new push or selection, not a timestamp-only poll."""
         source = self.coordinator.last_motion_source(self._serial)
         channel = self._alarm_channel(source.picture)
         if (
-            source.url != self._attr_image_url
+            source.revision != self._motion_revision
+            or source.url != self._attr_image_url
             or source.picture != self._picture
             or channel != self._picture_channel
         ):
+            self._motion_revision = source.revision
             self._attr_image_url = source.url
             self._picture = source.picture
             self._picture_channel = channel
@@ -448,6 +452,7 @@ class EzvizSnapshot(EzvizLastMotion):
         """Initialize the snapshot image entity."""
         super().__init__(hass, coordinator, serial, credentials)
         self.entity_description = SNAPSHOT_TYPE
+        self._motion_revision = 0
         self._picture = None
         self._attr_unique_id = f"{serial}_{SNAPSHOT_TYPE.key}"
         self._attr_image_url = None
