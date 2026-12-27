@@ -4,7 +4,9 @@
 
 - Protect camera alarm and motion state from delayed image pushes, even
   without a lens number. Do not reject a camera-local alarm based on an
-  unrelated host clock. Replays with the same message ID and time can
+  unrelated host clock. Last Motion and lens previews keep the pushed
+  picture across unchanged polls. Preserve push ordering and replay
+  detection when the camera timezone appears or disappears. Replays can
   add picture details without reactivating motion. Raw events, lens events
   and intercom events keep their own delivery rules.
 - Add [push delivery diagnostics](docs/troubleshooting.md#push-delivery)

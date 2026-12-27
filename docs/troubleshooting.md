@@ -56,8 +56,17 @@ camera time. HA does not order those two wall clocks against each other.
 It can still order pushes from the same camera and compare absolute times
 such as UTC timestamps or times with explicit offsets.
 
+Last Motion and the lens preview keep the pushed picture if the poll
+hasn't advanced. When the two clocks can't be compared, HA checks for
+progress against the poll timestamp it saw when the push arrived. If the
+poll switches between host and camera time, the first reading on the new
+clock sets a new baseline. The clock change alone doesn't replace a picture.
+
 Once a poll clears motion, a repeat of the same camera's message ID and
 timestamp can update picture details without triggering motion again.
+HA retains the original camera time as well as the normalized instant
+when available, so gaining or losing timezone information does not turn
+a replay into a new alarm or let an older push replace the image.
 This check remembers the last 1,024 distinct motion triggers with a usable
 ID and timestamp per account entry, in memory only. A different ID at the
 same time can still trigger motion. Raw `ezviz_push_event` deliveries are
