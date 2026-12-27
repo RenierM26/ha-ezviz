@@ -1,8 +1,8 @@
 # Upgrading, credential storage and rollback
 
-This covers **0.4.2** and the next release, including changes from `0.2.0.25`. Read
-the target tag's release notes and [release status](../README.md#release-status)
-before installing. A PR merge does not publish a HACS update.
+This guide covers upgrading from **0.4.2** to **0.5.0** and older migrations
+from `0.2.0.25`. Read the [0.5.0 release notes](../CHANGELOG.md#050)
+and [release status](../README.md#release-status) before installing.
 
 ## Before upgrading
 
@@ -11,7 +11,7 @@ before installing. A PR merge does not publish a HACS update.
 2. Keep a restorable HA/configuration backup from **before** the upgrade, including
    hidden private storage, integration files and config-entry options. Treat it
    as private; a component source ZIP alone does not contain credentials/state.
-3. For the next release, upgrade to **HA 2026.12.3** or later first. This branch
+3. For **0.5.0**, upgrade to **HA 2026.12.3** or later first. This release
    requires **pyEzvizApi 3.1.0+**; let Home Assistant manage the dependency.
    If you cannot upgrade HA, stay on 0.4.2. Do not enable built-in EZVIZ alongside
    this integration. Check [stacked JPEG requirements](setup.md#before-installation).
@@ -19,6 +19,23 @@ before installing. A PR merge does not publish a HACS update.
    Keep the same HA config volume. Confirm polling, push, entity identities and
    representative functions separately; do not assume cloud or physical success
    from code installation alone.
+
+## Moving from 0.4.2 to 0.5.0
+
+- Review [notification switches](capability-coverage.md#push-notification-switches)
+  in automations, scripts and dashboards. Cameras reported as shared no longer
+  expose alarm, call or offline notification switches. Even on an owned camera,
+  each switch needs its own observed setting. After reload a saved switch can
+  show **Not provided**. Leave its ID in place if support might return. Guard
+  actions against `unavailable` and target the switch by entity ID.
+- Check [Wi-Fi automations](capability-coverage.md#automation-compatibility).
+  On Ethernet, camera SSID and signal sensors now report `unavailable`.
+  Missing telemetry on an otherwise current online camera is `unknown`.
+- If you use `ezviz_push_event`, do not count camera setting reports as alarms.
+  Use the observed switch state instead. The optional [push diagnostics](troubleshooting.md#push-delivery)
+  can help distinguish a quiet camera from a disconnected listener.
+- Before upgrading, make sure you can [restore the pre-upgrade backup](#recovery-and-rollback).
+  Replacing the component files alone does not undo changes to stored state.
 
 ## Breaking change: camera light switch availability
 
@@ -87,6 +104,14 @@ not a harmless way to query it. This change does **not** purge existing recorder
 history, logs or backups containing earlier values.
 
 ## Recovery and rollback
+
+To go back from 0.5.0 to [0.4.2](https://github.com/RenierM26/ha-ezviz/releases/tag/0.4.2),
+select 0.4.2 in the store if available, or follow the [manual installation
+steps](setup.md#manual-installation) with the 0.4.2 archive. Replace the
+component directory rather than mixing files from both versions. Restart HA
+and verify your entities and automations. Both versions use config-entry
+format 5.2, but reinstalling code does not undo settings or credential changes.
+If the older version cannot load your entry, use the matching pre-upgrade backup.
 
 - For a recovered vendor timeout, leave the working installation alone; use
   [health/permission troubleshooting](troubleshooting.md) first.

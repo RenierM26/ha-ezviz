@@ -10,12 +10,14 @@ It is separate from Home Assistant's built-in **EZVIZ** integration.
 
 ## Release status
 
-The latest published release is **0.4.2**. The support table below describes the next release in development.
-For published downloads, use
-[GitHub Releases](https://github.com/RenierM26/ha-ezviz/releases).
-Read the [0.4.2 change notes](CHANGELOG.md#042) and
-[upgrade/rollback guide](docs/upgrading.md) before updating. A merge into
-`main` alone does not publish a HACS update.
+**0.5.0** requires Home Assistant **2026.12.3 or later**. If you cannot
+upgrade Home Assistant, stay on [0.4.2](https://github.com/RenierM26/ha-ezviz/releases/tag/0.4.2).
+
+Before updating, read the [0.5.0 changes](CHANGELOG.md#050)
+and [upgrade and rollback guide](docs/upgrading.md). Check automations that
+use notification switches or Wi-Fi sensors, especially on shared cameras.
+Check [GitHub Releases](https://github.com/RenierM26/ha-ezviz/releases) for
+published versions. A merge into `main` does not publish a store update.
 
 | Requirement | Qualified baseline |
 | --- | --- |
@@ -107,8 +109,8 @@ Report reproducible problems through [GitHub issues](https://github.com/RenierM2
 using the [support checklist](docs/troubleshooting.md#reporting-a-problem).
 Do not attach passwords, verification codes, keys, tokens or signed media URLs.
 
-## Video intercoms (unreleased)
+## Video intercoms
 
 See [non-streaming intercom support](docs/intercom.md) for monitor inventory,
-relay buttons, chime settings and ringing/access events. This branch depends on
-the companion SDK release; it does not add streaming or talkback.
+relay buttons, chime settings and ringing/access events. Intercom streaming
+and talkback are not supported.
