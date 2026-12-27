@@ -3,9 +3,10 @@
 ## Unreleased
 
 - Add [`ezviz_device_status_event`](docs/architecture.md#camera-setting-notifications)
-  for seven camera settings reported over Channel 99. Recording mode and v4
-  status light reports now request an earlier refresh too. The existing
-  `ezviz_push_event` and alarm handling are unchanged.
+  for Channel-99 camera setting reports. It recognizes boolean reports for
+  all 45 SDK switch IDs, inventory-backed extra switches, alarm notifications
+  and selected v4 features including recording and lens defog modes. Supported
+  reports request an earlier refresh; `ezviz_push_event` and alarms are unchanged.
 
 ## 0.5.0
 

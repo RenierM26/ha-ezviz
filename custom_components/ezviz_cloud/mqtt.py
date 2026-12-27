@@ -19,7 +19,6 @@ from pyezvizapi.exceptions import (
 from pyezvizapi.mqtt import MQTTClient
 from pyezvizapi.push.longlink.codec import AuthenticationRejected
 from pyezvizapi.push.notifications import (
-    DeviceStatusEvent,
     normalize_device_status_event,
     summarize_notification,
 )
@@ -30,6 +29,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import EzvizDataUpdateCoordinator
+from .device_status import SettingReport, setting_report
 from .workers import create_critical_task, create_executor_task
 
 _LOGGER = logging.getLogger(__name__)
@@ -45,44 +45,8 @@ _AUTH_FATAL_MESSAGES = {
     "Channel-99 refresh rejected; reauthentication required",
 }
 
-
-# Only device-wide properties with observed Channel-99 reports. These are
-# readback hints, never values to merge into a snapshot or command inputs.
-_STATUS_SWITCHES = {
-    "switch_1": "voice_prompt",
-    "switch_3": "status_led",
-    "switch_10": "infrared_light",
-    "switch_22": "sound",
-    "switch_29": "all_day_recording",
-    "switch_702": "logo_watermark",
-}
 _STATUS_WINDOW = 1.0
 _STATUS_CACHE_LIMIT = 256
-
-
-def _setting_report(status: DeviceStatusEvent) -> tuple[str, bool] | None:
-    """Project a validated property onto a closed set of public settings."""
-    if status.channel != 0:
-        return None
-    value = status.value
-    if status.version == "v4":
-        if (
-            status.domain == "IndicatorLight"
-            and status.key == "IndicatorLightCfg"
-            and isinstance(value, dict)
-            and isinstance(enabled := value.get("enabled"), bool)
-        ):
-            return "status_led", enabled
-        return None
-    if status.domain is not None or status.version not in (None, "", "v3"):
-        return None
-    if status.key == "defence_setting" and isinstance(value, dict):
-        state = value.get("status")
-        if type(state) is int and state in (0, 1):
-            return "alarm_notification", bool(state)
-    if isinstance(value, bool) and (setting := _STATUS_SWITCHES.get(status.key)):
-        return setting, value
-    return None
 
 
 class EzvizMqttHandler:
@@ -106,9 +70,9 @@ class EzvizMqttHandler:
         self._fatal_failure_category: str | None = None
         self._stopping = asyncio.Event()
         self._unhandled_status_reports = 0
-        self._recent_reports: OrderedDict[tuple[str, str], tuple[bool, float]] = (
-            OrderedDict()
-        )
+        self._recent_reports: OrderedDict[
+            tuple[str, int, str], tuple[bool | str, float]
+        ] = OrderedDict()
 
     def async_start(self) -> None:
         """Start optional push in the background without delaying entity setup."""
@@ -359,16 +323,16 @@ class EzvizMqttHandler:
         return result
 
     def _handle_status(
-        self, serial: str, report: tuple[str, bool] | None, received: float
+        self, serial: str, report: SettingReport | None, received: float
     ) -> None:
-        """Route a device-wide report on the HA loop, never as an alarm."""
+        """Route a validated camera report on the HA loop, never as an alarm."""
         if (
             self._stopping.is_set()
             or self._coordinator.shutting_down
             or serial not in (self._coordinator.data or {})
         ):
             return
-        if report is None:
+        if report is None or not report.matches_camera(self._coordinator.data[serial]):
             self._unhandled_status_reports += 1
             return
 
@@ -384,26 +348,26 @@ class EzvizMqttHandler:
         # H9c can send both switch_3 and IndicatorLightCfg for one change.
         # Use local arrival time, not the vendor clocks. Repeats must not
         # slide the window or hide an immediate reversal.
-        setting, enabled = report
-        key = (device.id, setting)
+        key = (device.id, report.channel, report.setting)
         previous = self._recent_reports.get(key)
         if (
             previous is not None
-            and previous[0] == enabled
+            and previous[0] == report.value
             and 0 <= received - previous[1] < _STATUS_WINDOW
         ):
             return
-        self._recent_reports[key] = enabled, received
+        self._recent_reports[key] = report.value, received
         self._recent_reports.move_to_end(key)
         if len(self._recent_reports) > _STATUS_CACHE_LIMIT:
             self._recent_reports.popitem(last=False)
+        field = "enabled" if isinstance(report.value, bool) else "value"
         self._hass.bus.async_fire(
             "ezviz_device_status_event",
             {
                 "device_id": device.id,
-                "channel": 0,
-                "setting": setting,
-                "enabled": enabled,
+                "channel": report.channel,
+                "setting": report.setting,
+                field: report.value,
             },
         )
 
@@ -425,7 +389,7 @@ class EzvizMqttHandler:
                 self._hass.loop.call_soon_threadsafe(
                     self._handle_status,
                     status.serial,
-                    _setting_report(status),
+                    setting_report(status),
                     monotonic(),
                 )
             return

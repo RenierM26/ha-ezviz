@@ -283,3 +283,340 @@ async def test_recheck_at_delivery(
     await hass.async_block_till_done()
     assert not listener.events
     assert listener.coordinator.settings._refresh_cancel is None
+
+
+@pytest.mark.parametrize(
+    ("number", "setting"),
+    [
+        (2, "stream_adaptive"),
+        (4, "intelligent_analysis"),
+        (5, "log_upload"),
+        (6, "defence_plan"),
+        (7, "privacy"),
+        (8, "sound_localization"),
+        (9, "cruise"),
+        (11, "wifi"),
+        (12, "wifi_marketing"),
+        (13, "wifi_status_light"),
+        (14, "plug"),
+        (21, "sleep"),
+        (23, "baby_care"),
+        (24, "logo"),
+        (25, "motion_tracking"),
+        (26, "channel_offline_notify"),
+        (32, "auto_sleep"),
+        (34, "roaming_status"),
+        (35, "device_4g"),
+        (37, "alarm_remind_mode"),
+        (39, "outdoor_ringing_sound"),
+        (40, "intelligent_picture_quality"),
+        (41, "human_activated_light"),
+        (101, "doorbell_talk"),
+        (200, "people_detection"),
+        (301, "flicker_light_on_movement"),
+        (303, "alarm_light"),
+        (305, "pir_motion_activated_light"),
+        (306, "tamper_alarm"),
+        (451, "switch_451"),
+        (458, "switch_458"),
+        (600, "outlet_power_recover"),
+        (604, "wdr"),
+        (611, "chime_indicator_light"),
+        (617, "distortion_correction"),
+        (650, "follow_movement"),
+        (651, "cruise_tracking"),
+        (700, "partial_image_optimize"),
+        (701, "auto_zoom_tracking"),
+    ],
+)
+async def test_additional_switches(
+    listener: Listener, number: int, setting: str
+) -> None:
+    """Accept only real booleans and keep every public label stable."""
+    key = f"switch_{number}"
+    await listener.deliver(_report(key=key, value=1))
+    assert listener.coordinator.settings._refresh_cancel is None
+    for enabled in (True, False):
+        await listener.deliver(_report(key=key, version="v3", value=enabled))
+    assert listener.events == [
+        {
+            "device_id": listener.device_id,
+            "channel": 0,
+            "setting": setting,
+            "enabled": enabled,
+        }
+        for enabled in (True, False)
+    ]
+    assert listener.coordinator.settings._refresh_cancel is not None
+    assert not listener.raw
+    assert listener.handler.last_notification is None
+
+
+def _video(index: str) -> dict[str, str]:
+    return {"resourceIdentifier": "Video", "localIndex": index}
+
+
+async def test_channel_isolation(
+    listener: Listener, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A device-wide flag and two video channels have independent windows."""
+    monkeypatch.setattr(mqtt, "monotonic", lambda: 1.0)
+    data = listener.coordinator.data["CAM001"]
+    data["resourceInfos"] = [_video("2"), _video("1")]
+    before = deepcopy(data)
+    for index in ("0", "1", "2", "2", "0", "1", "3"):
+        await listener.deliver(_report(key="switch_7", localIndex=index))
+    assert [(e["channel"], e["setting"]) for e in listener.events] == [
+        (0, "privacy"),
+        (1, "privacy"),
+        (2, "privacy"),
+    ]
+    assert data == before
+    assert not listener.raw
+
+
+async def test_recheck_channel_on_delivery(
+    hass: HomeAssistant, listener: Listener
+) -> None:
+    """A queued report cannot follow a removed or now-ambiguous video route."""
+    data = listener.coordinator.data["CAM001"]
+    data["resourceInfos"] = [_video("2")]
+    listener.handler._on_message(_report(key="switch_200", localIndex="2"))
+    data["resourceInfos"].clear()
+    await hass.async_block_till_done()
+    data["resourceInfos"] = [
+        _video("2"),
+        {**_video("2"), "resourceIdentifier": "Video_1"},
+    ]
+    await listener.deliver(_report(key="switch_200", localIndex="2"))
+    assert not listener.events
+    assert listener.coordinator.settings._refresh_cancel is None
+
+
+async def test_inventory_backed_switches(listener: Listener) -> None:
+    """Label unmapped H9c-style switches by number, not by guessed meaning."""
+    data = listener.coordinator.data["CAM001"]
+    data["resourceInfos"] = [_video("1"), _video("2")]
+    data["SWITCH"] = [
+        {"type": 31, "enable": 0},
+        {"type": 38, "channelNo": "0", "enable": True},
+        {"type": 42, "channelNo": 0, "enable": 1},
+        {"type": 999, "channelNo": "2", "enable": "0"},
+    ]
+    for number, index in ((31, "0"), (38, "0"), (42, "0"), (999, "2")):
+        await listener.deliver(_report(key=f"switch_{number}", localIndex=index))
+    assert [(e["channel"], e["setting"]) for e in listener.events] == [
+        (0, "switch_31"),
+        (0, "switch_38"),
+        (0, "switch_42"),
+        (2, "switch_999"),
+    ]
+    assert listener.coordinator.settings._refresh_cancel is not None
+    assert not listener.raw
+
+
+async def test_no_unverified_switches(listener: Listener) -> None:
+    """No free-form keys, numeric aliases, sibling channels or capability guesses."""
+    data = listener.coordinator.data["CAM001"]
+    data["resourceInfos"] = [_video("1"), _video("2")]
+    data["switches"] = {999: True}
+    await listener.deliver(_report(key="switch_999"))
+    data["SWITCH"] = [
+        {"type": 31, "enable": True},
+        {"type": 38, "channelNo": 2, "enable": True},
+        {"type": 42, "channelNo": 1, "enable": "invalid"},
+        {"type": 999, "channelNo": True, "enable": 1},
+        {"type": 12345, "channelNo": 1, "enable": 0},
+    ]
+    for key in (
+        "switch_31",
+        "switch_38",
+        "switch_42",
+        "switch_999",
+        "switch_12345",
+        "switch_03",
+        "switch_\uff13",
+        "switch_1_PRIVATE",
+        "switch_0",
+        "switch_99999999999",
+    ):
+        await listener.deliver(_report(key=key, localIndex="1"))
+    await listener.deliver(_report(key="switch_31", domain="PRIVATE"))
+    await listener.deliver(_report(key="switch_31", value="true"))
+    assert not listener.events
+    assert not listener.raw
+    assert listener.coordinator.settings._refresh_cancel is None
+
+
+@pytest.mark.parametrize(
+    ("domain", "key", "payload", "setting", "expected"),
+    [
+        (
+            "SupplementLightMgr",
+            "ImageSupplementLightModeSwitchParams",
+            {"enabled": True},
+            "intelligent_fill_light",
+            True,
+        ),
+        (
+            "ImageAdjust",
+            "MultiCameraColorBalanceSwitch",
+            {"enabled": False},
+            "multi_camera_color_balance",
+            False,
+        ),
+        (
+            "SoundSetting",
+            "SoundPlan",
+            {"enabled": False, "plan": ["PRIVATE"]},
+            "alarm_sound_plan",
+            False,
+        ),
+        ("ImageAdjustment", "WideAngleMode", {"type": 1}, "wide_angle_mode", True),
+        ("ImageAdjustment", "WideAngleMode", {"type": 0}, "wide_angle_mode", False),
+        (
+            "RecordStorage",
+            "RecordMode",
+            {"recordMode": "event"},
+            "recording_mode",
+            "event",
+        ),
+        (
+            "RecordStorage",
+            "RecordMode",
+            {"recordMode": "allDay"},
+            "recording_mode",
+            "all_day",
+        ),
+        (
+            "RecordStorage",
+            "RecordMode",
+            {"recordMode": "preRolling"},
+            "recording_mode",
+            "pre_roll",
+        ),
+        (
+            "LensCleaning",
+            "DefogCfg",
+            {"enabled": True, "defogMode": "auto"},
+            "lens_defog",
+            "auto",
+        ),
+        (
+            "LensCleaning",
+            "DefogCfg",
+            {"enabled": True, "defogMode": "open"},
+            "lens_defog",
+            "on",
+        ),
+        (
+            "LensCleaning",
+            "DefogCfg",
+            {"enabled": False, "defogMode": "auto"},
+            "lens_defog",
+            "off",
+        ),
+    ],
+)
+async def test_video_features(
+    listener: Listener,
+    domain: str,
+    key: str,
+    payload: dict[str, Any],
+    setting: str,
+    expected: str | bool,
+) -> None:
+    """Project only one typed field, not a whole schedule, mode object or URL."""
+    data = listener.coordinator.data["CAM001"]
+    data["resourceInfos"] = [_video("1")]
+    before = deepcopy(data)
+    await listener.deliver(
+        _report(
+            localIndex="1",
+            version="v4",
+            domain=domain,
+            key=key,
+            value={**payload, "extra": "PRIVATE"},
+        )
+    )
+    field = "enabled" if isinstance(expected, bool) else "value"
+    assert listener.events == [
+        {
+            "device_id": listener.device_id,
+            "channel": 1,
+            "setting": setting,
+            field: expected,
+        }
+    ]
+    assert type(listener.events[0][field]) is type(expected)
+    assert listener.coordinator.settings._refresh_cancel is not None
+    assert data == before
+    assert not listener.raw
+    assert not listener.coordinator.channel_images
+    assert listener.handler.last_notification is None
+
+
+async def test_modes_deduplicate_independently(
+    listener: Listener, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Preserve different modes and immediate reversals even within a second."""
+    monkeypatch.setattr(mqtt, "monotonic", lambda: 2.0)
+    listener.coordinator.data["CAM001"]["resourceInfos"] = [_video("1")]
+    for mode in ("event", "event", "preRolling", "event"):
+        await listener.deliver(
+            _report(
+                version="v4",
+                localIndex="1",
+                domain="RecordStorage",
+                key="RecordMode",
+                value={"recordMode": mode},
+            )
+        )
+    assert [e["value"] for e in listener.events] == ["event", "pre_roll", "event"]
+
+
+async def test_unknown_feature_values(hass: HomeAssistant, listener: Listener) -> None:
+    """Never infer from similar keys, wrong scopes, arbitrary text or truthy values."""
+    listener.coordinator.data["CAM001"]["resourceInfos"] = [_video("1"), _video("2")]
+    for index, domain, key, value in (
+        ("0", "RecordStorage", "RecordMode", {"recordMode": "event"}),
+        ("1", "RecordStorage", "RecordMode", {"recordMode": "PRIVATE"}),
+        ("1", "RecordStorage", "RecordMode", {"recordMode": ["event"]}),
+        ("1", "PRIVATE", "RecordMode", {"recordMode": "event"}),
+        ("1", "ImageAdjust", "MultiCameraColorBalanceSwitch", {"enabled": 1}),
+        ("1", "ImageAdjustment", "WideAngleMode", {"type": True}),
+        ("1", "LensCleaning", "DefogCfg", {"enabled": True, "defogMode": "PRIVATE"}),
+        ("1", "LensCleaning", "DefogCfg", {"enabled": "false"}),
+        ("1", "IndicatorLight", "IndicatorLightCfg", {"enabled": True}),
+        ("2", "SoundSetting", "SoundPlan", {"enabled": True}),
+        ("3", "SoundSetting", "SoundPlan", {"enabled": True}),
+        ("1", "SoundSetting", "SoundPlan", {"plan": [{"enabled": True}]}),
+        ("1", "SoundSetting", "SoundPlan", "PRIVATE"),
+    ):
+        await listener.deliver(
+            _report(
+                version="v4",
+                localIndex=index,
+                domain=domain,
+                key=key,
+                value=value,
+            )
+        )
+    await listener.deliver(
+        _report(key="defence_setting", localIndex="1", value={"status": 1})
+    )
+    await listener.deliver(
+        _report(
+            version="v3",
+            localIndex="1",
+            domain="SoundSetting",
+            key="SoundPlan",
+            value={"enabled": True},
+        )
+    )
+    snapshot = await hass.async_add_executor_job(listener.handler.get_diagnostics)
+    assert snapshot["unhandled_status_reports"] == 15
+    assert "PRIVATE" not in json.dumps(snapshot)
+    assert not listener.events
+    assert not listener.raw
+    assert listener.coordinator.settings._refresh_cancel is None

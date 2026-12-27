@@ -86,6 +86,8 @@ of the shared 30-second cloud poll; this is not a local-only integration.
   of RTSP; a requested capture may wake a battery device.
 - [Camera setting reports](docs/architecture.md#camera-setting-notifications) can
   trigger automations via `ezviz_device_status_event` without triggering alarms.
+  Filter by device, channel and setting, e.g. `sleep`, `privacy` or `recording_mode`.
+  Not every model or account receives every report.
 - Cached, allowlisted diagnostics help distinguish polling, push, device health
   and pending cleanup without making another cloud/device request.
   [Optional push sensors](docs/troubleshooting.md#push-delivery) show connection

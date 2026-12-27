@@ -46,6 +46,10 @@ not contact EZVIZ or change the camera poll interval.
   messages or conflicting device IDs. It stays `unknown` until the first
   such event. Downloads give only its age in seconds, when known.
 - **Device status reports** use the separate [`ezviz_device_status_event`](architecture.md#camera-setting-notifications).
+  Listen under **Developer tools → Events** and check the channel. Switches
+  report `enabled`; modes report `value`. A camera may expose a setting in
+  the app without forwarding it to your account. Unlisted switches need a
+  matching inventory row; a lens report needs an unambiguous video channel.
   The diagnostics download includes `push.unhandled_status_reports` when
   nonzero. It counts SDK-validated properties for known cameras that do not
   match a supported setting, channel, version, domain or value shape. It

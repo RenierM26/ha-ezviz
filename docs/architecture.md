@@ -13,7 +13,7 @@ This describes current contracts; it is not a proposal to replace working owners
 | Committed per-camera options and key changes | `credentials.py` | Serialize device operation and local commit; reject conflicting edits; do not resurrect removed entries. |
 | Account polling, accepted inventory and command executor ownership | `coordinator.py`, `workers.py` | One shared poll owner; retain pending work through cancellation/unload; native tests block network/DNS. |
 | Alarm ordering and replay | `alarm_state.py` | Keep independent camera and lens image histories. Motion-trigger deduplication is separate from image revisions and lens events. |
-| Push start, retry, fatal classification, status readback hints and cached event projection | `mqtt.py` | Polling remains independent; authenticate only for actual auth failures; never read lock-held SDK diagnostics on the event loop. |
+| Push start, retry, fatal classification, status readback hints and cached event projection | `mqtt.py`, `device_status.py` | Polling remains independent; authenticate only for actual auth failures; never read lock-held SDK diagnostics on the event loop. |
 | Account lifetime and cleanup | `RuntimeCleanup`, `entry.runtime_data` | Stop push and outstanding work before closing HTTP; retain ownership when foreground unload times out or cleanup fails. |
 | Entity presentation and actions | Canonical HA platform modules | Preserve unique IDs/action names; use shared availability, cached observations and safe errors rather than guessing permissions. |
 | Shared availability and inventory commands | `availability.py`, `inventory.py`, `entity.py` | Offline/missing/stale state is not available; no optimistic plug state update before accepted polling. |
@@ -62,26 +62,84 @@ data:
   enabled: true
 ```
 
-Filter by `device_id`, `setting` and boolean `enabled` in an event trigger.
-Channel `0` means device-wide, not a lens. These four fields are the entire
-event payload; no serial, account ID, raw property or image URL is included.
+Filter on `device_id`, `channel` and `setting`. The fourth field is either
+`enabled` (a boolean) or, for a mode, `value` (one of the strings below).
+No serial, account ID, arbitrary property name, schedule or image URL is
+included. Channel `0` means device-wide. A positive channel must match
+an unambiguous video resource in that camera's current inventory. It is
+the reported local index, not a guess about which physical lens changed.
+Only enabled, registered devices in the receiving entry's camera inventory
+can fire this event.
 
-| Setting | Channel-99 report |
-| --- | --- |
-| `voice_prompt` | `switch_1` |
-| `status_led` | `switch_3` or v4 `IndicatorLight/IndicatorLightCfg.enabled` |
-| `infrared_light` | `switch_10` |
-| `sound` | `switch_22` |
-| `all_day_recording` | `switch_29` |
-| `logo_watermark` | `switch_702` |
-| `alarm_notification` | `defence_setting.status` (integer 0 or 1, not motion or Do Not Disturb) |
+**What actually arrives?** The [SDK's device observations](https://github.com/RenierM26/pyEzvizApi/blob/v3.1.0/docs/channel99-evidence.md)
+include Channel-99 switches 1, 3, 10, 22, 29 and 702, plus the indicator
+feature and alarm notification setting. The H9c also reported 21, 31,
+32, 38 and 42 during an indicator test; those switches were not individually
+toggled. The tables below describe what the handler accepts, **not** a
+guarantee of delivery. For example, changes to microphone volume and
+notification cooldown did not produce matching reports in those tests.
 
-Switches and defence require v3 or no version and no domain. Switch values
-and v4 `enabled` must be booleans. Only enabled, registered devices in the
-receiving entry's camera inventory can fire the event. The handler suppresses
-the same value for the same device and setting for one second after emission.
-This combines paired H9c LED reports in either order. Opposite values pass
-immediately. The cache holds at most 256 device/setting pairs per entry.
+### Switch and defence reports
+
+An unqualified `switch_N` report (v3 or no version) needs a JSON boolean,
+not `0`, `1` or a string. These are the event names for all 45 switch IDs
+in SDK 3.1.0. A switch label is not a capability or a new entity.
+
+| ID | Setting | ID | Setting | ID | Setting |
+| ---: | --- | ---: | --- | ---: | --- |
+| 1 | `voice_prompt` | 22 | `sound` | 301 | `flicker_light_on_movement` |
+| 2 | `stream_adaptive` | 23 | `baby_care` | 303 | `alarm_light` |
+| 3 | `status_led` | 24 | `logo` | 305 | `pir_motion_activated_light` |
+| 4 | `intelligent_analysis` | 25 | `motion_tracking` | 306 | `tamper_alarm` |
+| 5 | `log_upload` | 26 | `channel_offline_notify` | 451 | `switch_451` |
+| 6 | `defence_plan` | 29 | `all_day_recording` | 458 | `switch_458` |
+| 7 | `privacy` | 32 | `auto_sleep` | 600 | `outlet_power_recover` |
+| 8 | `sound_localization` | 34 | `roaming_status` | 604 | `wdr` |
+| 9 | `cruise` | 35 | `device_4g` | 611 | `chime_indicator_light` |
+| 10 | `infrared_light` | 37 | `alarm_remind_mode` | 617 | `distortion_correction` |
+| 11 | `wifi` | 39 | `outdoor_ringing_sound` | 650 | `follow_movement` |
+| 12 | `wifi_marketing` | 40 | `intelligent_picture_quality` | 651 | `cruise_tracking` |
+| 13 | `wifi_status_light` | 41 | `human_activated_light` | 700 | `partial_image_optimize` |
+| 14 | `plug` | 101 | `doorbell_talk` | 701 | `auto_zoom_tracking` |
+| 21 | `sleep` | 200 | `people_detection` | 702 | `logo_watermark` |
+
+For example, filter on `setting: sleep` and `enabled: true` for switch 21.
+IDs 451 and 458 retain numeric labels: a boolean doesn't identify a
+detection mode or mean a door was unlocked. For other, **unlisted** IDs
+(1–9999), the event uses a numeric label such as `switch_31` only if
+the camera's latest raw `SWITCH` inventory contains a binary row for
+that ID on the same channel. An unscoped row counts only for channel 0.
+The flattened switch list and capability flags do not qualify.
+
+Separately, unqualified `defence_setting.status` (v3 or no version,
+channel 0, integer 0 or 1) produces `alarm_notification` with `enabled`.
+This is not motion detection or Do Not Disturb.
+
+### V4 feature reports
+
+The domain, key and value type must match. Only the indicator has a
+confirmed v4 push example here. The six video mappings use SDK cloud
+property formats tested with synthetic notifications. For example,
+a channel-1 `RecordStorage/RecordMode` report with `recordMode: preRolling`
+gives `channel: 1`, `setting: recording_mode` and `value: pre_roll`, not a
+switch-29 event. The alarm sound plan reports its schedule flag, not an alarm.
+
+| Channel | Domain/key | Setting | Event field |
+| --- | --- | --- | --- |
+| 0 | `IndicatorLight/IndicatorLightCfg` | `status_led` | Boolean `enabled` |
+| Video | `SupplementLightMgr/ImageSupplementLightModeSwitchParams` | `intelligent_fill_light` | Boolean `enabled` |
+| Video | `ImageAdjust/MultiCameraColorBalanceSwitch` | `multi_camera_color_balance` | Boolean `enabled` |
+| Video 1 | `SoundSetting/SoundPlan` | `alarm_sound_plan` | Top-level boolean `enabled` only |
+| Video | `ImageAdjustment/WideAngleMode` | `wide_angle_mode` | `enabled` from integer `type` 0 or 1 |
+| Video | `RecordStorage/RecordMode` | `recording_mode` | `value`: `event`, `all_day` or `pre_roll` from `event`, `allDay` or `preRolling` |
+| Video | `LensCleaning/DefogCfg` | `lens_defog` | `value`: `off` when disabled, otherwise `auto` or `on` from `defogMode` `auto` or `open` |
+
+### Timing and state
+
+The handler suppresses identical reports for the same device, channel
+and setting for one second after emission. This combines paired H9c LED
+reports in either order. A different value passes immediately. Each entry
+keeps at most 256 device/channel/setting combinations.
 
 This is a **report**, not proof of a transition or a successful command.
 Reports can repeat or be missed. Only the account's Channel-99 notifications
