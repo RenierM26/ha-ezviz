@@ -15,7 +15,7 @@ rewrite; flow behavior is covered by the native HA tests.
   2026.10.4+. The upcoming release requires HA 2026.12.3+. Both require Python
   3.14.2+. If you cannot upgrade HA to 2026.12.3, stay on EZVIZ 0.4.2. Do not
   replace HA OS/Container's managed Python.
-- Let HA install the SDK. This branch requires `pyezvizapi>=3.0.0`. HA's camera
+- Let HA install the SDK. This branch requires `pyezvizapi>=3.1.0`. HA's camera
   component supplies PyTurboJPEG. For legacy stacked JPEGs, the native
   `libturbojpeg` library must also be available in the HA runtime. Separate
   channel-tagged pictures do not need cropping. See [multi-lens cameras](multi-lens.md).

@@ -1,7 +1,7 @@
 # Multi-lens cameras
 
-This branch requires **pyEzvizApi 3.0.0** or newer. The runtime test profile
-pins the published 3.0.0 wheel on Home Assistant 2026.12.3.
+This branch requires **pyEzvizApi 3.1.0** or newer. The runtime test profile
+pins the published 3.1.0 wheel on Home Assistant 2026.12.3.
 
 ## Entities and compatibility
 
@@ -17,9 +17,10 @@ list order does not renumber entities. Native registry identities allow a health
 remaining lens to return after restart while its sibling is absent.
 
 The SDK owns resources, capabilities, routing, image framing and channel
-normalization. HA owns entities, options, translated errors and existing worker
-lifetime. Battery, network, firmware, siren and device settings remain shared;
-no per-lens detection or recording state is inferred from global state.
+normalization. SDK 3.1.0 also interprets alarm layouts and camera clocks.
+HA owns poll and push ordering, reuse of shared downloads, entity caches,
+options, translated errors and worker lifetime. Battery, network, firmware, siren and
+device settings remain shared; no per-lens detection or recording state is inferred from global state.
 
 ## Streams and images
 

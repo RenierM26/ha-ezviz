@@ -2,13 +2,12 @@
 
 from collections import OrderedDict
 from collections.abc import Mapping
-from copy import deepcopy
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta, timezone, tzinfo
-import re
+from datetime import datetime, tzinfo
 from typing import Any
 
-from .alarm_images import AlarmPicture
+from pyezvizapi import parse_alarm_timestamp, parse_camera_timezone
+from pyezvizapi.devices.images import AlarmPicture
 
 # URL, explicit push-channel provenance, and download/cache generation.
 type ChannelImageSource = tuple[str, bool, str | int | None]
@@ -65,62 +64,6 @@ class MotionSource:
     superseded: bool = False
     image_ids: _ImageIds = field(default_factory=_ImageIds, repr=False)
     revision: int = 0
-
-
-def _image_offset(value: object) -> tzinfo | None:
-    """Match SDK 3's explicit camera offsets, never its host-local fallback."""
-    if type(value) is int and abs(value) < 86_400:
-        # The SDK distinguishes hours, minutes and seconds by magnitude.
-        if abs(value) <= 14:
-            minutes = value * 60
-        elif abs(value) <= 1440:
-            minutes = value
-        else:
-            minutes = int(value / 60)
-    elif isinstance(value, str) and len(value) <= 128:
-        match = re.fullmatch(
-            r"(?:UTC|GMT)?([+-]?)([0-9]{1,2})(?::?([0-5][0-9]))?",
-            value.strip().upper(),
-        )
-        if match is None:
-            return None
-        sign, hours, minute = match.groups()
-        minutes = (int(hours) * 60 + int(minute or 0)) * (-1 if sign == "-" else 1)
-    else:
-        return None
-    if abs(minutes) >= 1440:
-        return None
-    return timezone(timedelta(minutes=minutes))
-
-
-def _image_time(value: object, zone: tzinfo | None = None) -> datetime | None:
-    """Keep wall times naive unless given a zone; canonicalize instants to UTC."""
-    if type(value) is not int and not isinstance(value, str):
-        return None
-    try:
-        if isinstance(value, str) and not value.isdecimal():
-            return _in_zone(datetime.fromisoformat(value), zone)
-        epoch = int(value)
-        if epoch <= 0:
-            return None
-        return datetime.fromtimestamp(epoch / 1000 if epoch >= 10**12 else epoch, UTC)
-    except ValueError, OverflowError, OSError:
-        # Invalid or out-of-range device times cannot establish image order.
-        return None
-
-
-def _in_zone(stamp: datetime | None, zone: tzinfo | None) -> datetime | None:
-    """Only attach a timezone supported by the SDK at the time of observation."""
-    if stamp is None:
-        return None
-    try:
-        if stamp.tzinfo is None:
-            if zone is None:
-                return stamp
-            stamp = stamp.replace(tzinfo=zone)
-        return stamp.astimezone(UTC)
-    except OverflowError, ValueError:
-        return None
 
 
 def _comparable(
@@ -195,20 +138,13 @@ def _poll_advanced(
     )
 
 
-def image_timezones(
-    cameras: Mapping[str, Mapping[str, Any]], zones: Mapping[str, tzinfo]
-) -> dict[str, tzinfo]:
-    """Restrict image ordering to camera clocks the SDK actually uses."""
-    # SDK 3 only parses named zones containing a slash. Even if HA can
-    # resolve an abbreviation such as EST, the poll may use host time.
-    image_zones: dict[str, tzinfo] = {}
-    for serial, data in cameras.items():
-        value = data.get("cam_timezone")
-        if serial in zones and isinstance(value, str) and "/" in value:
-            image_zones[serial] = zones[serial]
-        elif (offset := _image_offset(value)) is not None:
-            image_zones[serial] = offset
-    return image_zones
+def image_timezones(cameras: Mapping[str, Mapping[str, Any]]) -> dict[str, tzinfo]:
+    """Resolve explicit camera clocks in the poll worker, not the push callback."""
+    return {
+        serial: zone
+        for serial, data in cameras.items()
+        if (zone := parse_camera_timezone(data.get("cam_timezone"))) is not None
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,7 +204,9 @@ class AlarmState:
         """Record a poll takeover at refresh, independently of image readers."""
         if pushed.superseded:
             return pushed
-        stamp = _image_time(row.get("last_alarm_time"), self._image_zones.get(serial))
+        stamp = parse_alarm_timestamp(
+            row.get("last_alarm_time"), self._image_zones.get(serial)
+        )
         url = row.get("last_alarm_pic")
         if url and _poll_advanced(stamp, pushed):
             # A matching unzoned poll confirms the picture, not a new alarm.
@@ -290,7 +228,7 @@ class AlarmState:
     def last_motion_source(self, serial: str, row: Mapping[str, Any]) -> MotionSource:
         """Match polls in camera time without losing a newer push to a stale poll."""
         url = row.get("last_alarm_pic")
-        row_time = _image_time(
+        row_time = parse_alarm_timestamp(
             row.get("last_alarm_time"), self._image_zones.get(serial)
         )
         pushed = self._motion_pushes.get(serial)
@@ -327,7 +265,7 @@ class AlarmState:
             return (observed,)
 
         if pushed.superseded or _poll_advanced(
-            _image_time(generation, self._image_zones.get(serial)), pushed
+            parse_alarm_timestamp(generation, self._image_zones.get(serial)), pushed
         ):
             return polled, observed
         return observed, polled
@@ -337,9 +275,9 @@ class AlarmState:
     ) -> PushObservation:
         """Normalize once for both camera and lens, never from an earlier overlay."""
         zone = self._image_zones.get(serial)
-        original = _image_time(ext.get("time"))
-        stamp = _in_zone(original, zone)
-        poll_time = _image_time(poll.get("last_alarm_time"), zone)
+        original = parse_alarm_timestamp(ext.get("time"))
+        stamp = parse_alarm_timestamp(original, zone)
+        poll_time = parse_alarm_timestamp(poll.get("last_alarm_time"), zone)
         message_id = ext.get("msgId")
         if not isinstance(message_id, str) or not message_id.strip():
             message_id = None
@@ -406,7 +344,9 @@ class AlarmState:
         # A legacy picture-only row can receive lens layout metadata without
         # an alarm on either side. Never use that fallback for an actual alarm,
         # even if the incoming message lacks both its ID and its type.
-        if _older(stamp, _image_time(current.get("last_alarm_time"), zone)) and (
+        if _older(
+            stamp, parse_alarm_timestamp(current.get("last_alarm_time"), zone)
+        ) and (
             "Motion_Trigger" in current
             or current.get("last_alarm_type_code") is not None
             or current.get("last_alarm_type_name") is not None
@@ -440,7 +380,7 @@ class AlarmState:
         self._motion_pushes[serial] = MotionSource(
             ext["image"],
             stamp,
-            deepcopy(picture),
+            picture,
             poll_time=push.poll_time,
             original_time=original,
             message_id=message_id,
