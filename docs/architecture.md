@@ -50,13 +50,45 @@ Require the embedded device ID and any aliases or envelope ID to agree before
 scheduling a settings refresh, publishing a bus event or merging an alarm.
 The coordinator also validates supplied identities against its target camera.
 
-The decoded Channel-99 `devStatus` family is separate from the alarm and
-intercom paths. For a camera already in this entry, unqualified device-wide
-(channel zero) reports for voice prompt, status light, infrared, sound,
-watermark or binary defence can request an earlier account poll. The
-integration passes only the serial across the thread boundary. It never
-uses the pushed value to overwrite a lens, create a capability, confirm a
-command or mark a device healthy.
+Use **Developer tools → Events** to listen for `ezviz_device_status_event`.
+For example, a camera reporting all-day recording may produce this event:
+
+```yaml
+event_type: ezviz_device_status_event
+data:
+  device_id: "<Home Assistant device ID>"
+  channel: 0
+  setting: all_day_recording
+  enabled: true
+```
+
+Filter by `device_id`, `setting` and boolean `enabled` in an event trigger.
+Channel `0` means device-wide, not a lens. These four fields are the entire
+event payload; no serial, account ID, raw property or image URL is included.
+
+| Setting | Channel-99 report |
+| --- | --- |
+| `voice_prompt` | `switch_1` |
+| `status_led` | `switch_3` or v4 `IndicatorLight/IndicatorLightCfg.enabled` |
+| `infrared_light` | `switch_10` |
+| `sound` | `switch_22` |
+| `all_day_recording` | `switch_29` |
+| `logo_watermark` | `switch_702` |
+| `alarm_notification` | `defence_setting.status` (integer 0 or 1, not motion or Do Not Disturb) |
+
+Switches and defence require v3 or no version and no domain. Switch values
+and v4 `enabled` must be booleans. Only enabled, registered devices in the
+receiving entry's camera inventory can fire the event. The handler suppresses
+the same value for the same device and setting for one second after emission.
+This combines paired H9c LED reports in either order. Opposite values pass
+immediately. The cache holds at most 256 device/setting pairs per entry.
+
+This is a **report**, not proof of a transition or a successful command.
+Reports can repeat or be missed. Only the account's Channel-99 notifications
+are available, not all camera-to-cloud MQTT traffic. A supported report for
+a known camera also requests an earlier account poll. The pushed value never
+overwrites a lens, creates a capability or marks a device healthy. Entity
+state comes from the poll and may still be stale when the event fires.
 
 The first hint requests the existing delayed setting readback (normally
 two seconds, subject to HA coordinator throttling). A burst shares one

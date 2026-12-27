@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add [`ezviz_device_status_event`](docs/architecture.md#camera-setting-notifications)
+  for seven camera settings reported over Channel 99. Recording mode and v4
+  status light reports now request an earlier refresh too. The existing
+  `ezviz_push_event` and alarm handling are unchanged.
+
 ## 0.5.0
 
 This release improves multi-lens alarm images, push diagnostics and recording.

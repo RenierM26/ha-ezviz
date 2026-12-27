@@ -84,6 +84,8 @@ of the shared 30-second cloud poll; this is not a local-only integration.
   offers an enable confirmation only when that authenticated status is off.
 - [Capture-picture/snapshot images](docs/capture-picture.md) work independently
   of RTSP; a requested capture may wake a battery device.
+- [Camera setting reports](docs/architecture.md#camera-setting-notifications) can
+  trigger automations via `ezviz_device_status_event` without triggering alarms.
 - Cached, allowlisted diagnostics help distinguish polling, push, device health
   and pending cleanup without making another cloud/device request.
   [Optional push sensors](docs/troubleshooting.md#push-delivery) show connection

@@ -45,6 +45,12 @@ not contact EZVIZ or change the camera poll interval.
   not the camera's alarm time. It includes repeats, but not device status
   messages or conflicting device IDs. It stays `unknown` until the first
   such event. Downloads give only its age in seconds, when known.
+- **Device status reports** use the separate [`ezviz_device_status_event`](architecture.md#camera-setting-notifications).
+  The diagnostics download includes `push.unhandled_status_reports` when
+  nonzero. It counts SDK-validated properties for known cameras that do not
+  match a supported setting, channel, version, domain or value shape. It
+  counts reports, not unique settings. The counter resets with the handler;
+  it stores no property names, values or payloads.
 - **Push reconnect attempts** counts SDK connection attempts after the first,
   not HA's startup retries. Listener totals can reset on reload. A missing
   count is `unknown`, not zero.

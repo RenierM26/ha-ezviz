@@ -1,10 +1,12 @@
 """EZVIZ MQTT Handler."""
 
 import asyncio
+from collections import OrderedDict
 import contextlib
 from copy import deepcopy
 from datetime import datetime
 import logging
+from time import monotonic
 from typing import Any
 
 from pyezvizapi.client import EzvizClient
@@ -16,7 +18,11 @@ from pyezvizapi.exceptions import (
 )
 from pyezvizapi.mqtt import MQTTClient
 from pyezvizapi.push.longlink.codec import AuthenticationRejected
-from pyezvizapi.push.notifications import summarize_notification
+from pyezvizapi.push.notifications import (
+    DeviceStatusEvent,
+    normalize_device_status_event,
+    summarize_notification,
+)
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -40,30 +46,42 @@ _AUTH_FATAL_MESSAGES = {
 }
 
 
-# Only device-wide properties with observed status notifications. These are
+# Only device-wide properties with observed Channel-99 reports. These are
 # readback hints, never values to merge into a snapshot or command inputs.
-_SWITCH_HINTS = frozenset(
-    {"switch_1", "switch_3", "switch_10", "switch_22", "switch_702"}
-)
+_STATUS_SWITCHES = {
+    "switch_1": "voice_prompt",
+    "switch_3": "status_led",
+    "switch_10": "infrared_light",
+    "switch_22": "sound",
+    "switch_29": "all_day_recording",
+    "switch_702": "logo_watermark",
+}
+_STATUS_WINDOW = 1.0
+_STATUS_CACHE_LIMIT = 256
 
 
-def _setting_serial(ext: dict) -> str | None:
-    """Select a camera for readback from an unqualified Channel-99 status."""
-    serial = ext.get("deviceSerial")
-    if (
-        not isinstance(serial, str)
-        or not serial
-        or ext.get("localIndex") != "0"
-        or "domain" in ext
-        or ext.get("version", "") not in ("", "v3")
-    ):
+def _setting_report(status: DeviceStatusEvent) -> tuple[str, bool] | None:
+    """Project a validated property onto a closed set of public settings."""
+    if status.channel != 0:
         return None
-    key, value = ext.get("key"), ext.get("value")
-    if key == "defence_setting" and isinstance(value, dict):
-        status = value.get("status")
-        return serial if type(status) is int and status in (0, 1) else None
-    if isinstance(key, str) and key in _SWITCH_HINTS and isinstance(value, bool):
-        return serial
+    value = status.value
+    if status.version == "v4":
+        if (
+            status.domain == "IndicatorLight"
+            and status.key == "IndicatorLightCfg"
+            and isinstance(value, dict)
+            and isinstance(enabled := value.get("enabled"), bool)
+        ):
+            return "status_led", enabled
+        return None
+    if status.domain is not None or status.version not in (None, "", "v3"):
+        return None
+    if status.key == "defence_setting" and isinstance(value, dict):
+        state = value.get("status")
+        if type(state) is int and state in (0, 1):
+            return "alarm_notification", bool(state)
+    if isinstance(value, bool) and (setting := _STATUS_SWITCHES.get(status.key)):
+        return setting, value
     return None
 
 
@@ -87,6 +105,10 @@ class EzvizMqttHandler:
         self._fatal_error_type: str | None = None
         self._fatal_failure_category: str | None = None
         self._stopping = asyncio.Event()
+        self._unhandled_status_reports = 0
+        self._recent_reports: OrderedDict[tuple[str, str], tuple[bool, float]] = (
+            OrderedDict()
+        )
 
     def async_start(self) -> None:
         """Start optional push in the background without delaying entity setup."""
@@ -307,6 +329,8 @@ class EzvizMqttHandler:
             "reauth_requested": self._reauth_requested,
             "fatal_failure_category": self._fatal_failure_category,
         }
+        if unhandled := self._unhandled_status_reports:
+            result["unhandled_status_reports"] = unhandled
         if mqtt is None:
             result["state"] = "fatal" if self._fatal_error_type else "unavailable"
             result["fatal_error_type"] = self._fatal_error_type
@@ -334,30 +358,82 @@ class EzvizMqttHandler:
             }
         return result
 
-    def _request_setting_refresh(self, serial: str) -> None:
-        """Recheck membership and shutdown on the HA loop, not the MQTT thread."""
-        if not self._stopping.is_set() and serial in (self._coordinator.data or {}):
-            self._coordinator.settings.request_status_refresh()
+    def _handle_status(
+        self, serial: str, report: tuple[str, bool] | None, received: float
+    ) -> None:
+        """Route a device-wide report on the HA loop, never as an alarm."""
+        if (
+            self._stopping.is_set()
+            or self._coordinator.shutting_down
+            or serial not in (self._coordinator.data or {})
+        ):
+            return
+        if report is None:
+            self._unhandled_status_reports += 1
+            return
+
+        # Preserve the shared readback even if the device is not registered
+        # yet or the report duplicates a second representation of a setting.
+        self._coordinator.settings.request_status_refresh()
+        device = dr.async_get(self._hass).async_get_device_by_identifier(
+            (DOMAIN, serial), self._entry
+        )
+        if device is None or device.disabled:
+            return
+
+        # H9c can send both switch_3 and IndicatorLightCfg for one change.
+        # Use local arrival time, not the vendor clocks. Repeats must not
+        # slide the window or hide an immediate reversal.
+        setting, enabled = report
+        key = (device.id, setting)
+        previous = self._recent_reports.get(key)
+        if (
+            previous is not None
+            and previous[0] == enabled
+            and 0 <= received - previous[1] < _STATUS_WINDOW
+        ):
+            return
+        self._recent_reports[key] = enabled, received
+        self._recent_reports.move_to_end(key)
+        if len(self._recent_reports) > _STATUS_CACHE_LIMIT:
+            self._recent_reports.popitem(last=False)
+        self._hass.bus.async_fire(
+            "ezviz_device_status_event",
+            {
+                "device_id": device.id,
+                "channel": 0,
+                "setting": setting,
+                "enabled": enabled,
+            },
+        )
 
     def _on_message(self, event: dict) -> None:
         """Handle incoming MQTT push message (called from MQTT thread)."""
-
         if self._stopping.is_set() or not isinstance(event, dict):
             return
         ext = event.get("ext")
         if not isinstance(ext, dict):
             return
-        # Raw callbacks are delivered even when the SDK rejects attribution.
-        # Require a matching embedded identity before scheduling *any* HA work.
-        status = ext.get("x-type") == "devStatus"
-        serial = _setting_serial(ext) if status else ext.get("device_serial")
+        # The SDK still calls us on conflicting identities. Validate before
+        # scheduling any HA work, and never pass raw status data to the loop.
+        if ext.get("x-type") == "devStatus":
+            # The SDK represents both absent and malformed versions as None.
+            if not isinstance(ext.get("version", ""), str):
+                return
+            status = normalize_device_status_event(event)
+            if status is not None:
+                self._hass.loop.call_soon_threadsafe(
+                    self._handle_status,
+                    status.serial,
+                    _setting_report(status),
+                    monotonic(),
+                )
+            return
+        serial = ext.get("device_serial")
         if (
             not isinstance(serial, str)
             or summarize_notification(event, target_serial=serial)["target"] != "match"
         ):
-            return
-        if status:
-            self._hass.loop.call_soon_threadsafe(self._request_setting_refresh, serial)
             return
         event = deepcopy(event)
 
