@@ -37,17 +37,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import EzvizDataUpdateCoordinator, LocalRtspCoordinator
 from .credentials import camera_options
-from .entity import (
-    EzvizEntity,
-    EzvizEntityIdMixin,
-    EzvizInventoryEntity,
-    _build_device_info,
-)
+from .entity import EzvizEntity, EzvizInventoryEntity, EzvizRtspEntity
 from .errors import request_error
 from .intercom import prepare_chime
 from .inventory import (
@@ -1099,22 +1093,11 @@ def plug_entities(
     return entities
 
 
-class EzvizRtspSwitch(
-    EzvizEntityIdMixin, CoordinatorEntity[LocalRtspCoordinator], SwitchEntity
-):
+class EzvizRtspSwitch(EzvizRtspEntity, SwitchEntity):
     """Observed LAN RTSP service configuration, not stream playback health."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "rtsp_service"
     _attr_entity_category = EntityCategory.CONFIG
-
-    def __init__(self, coordinator: LocalRtspCoordinator) -> None:
-        """Attach to the existing camera device, independently of cloud health."""
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.serial}_local_rtsp"
-        self._attr_device_info = _build_device_info(
-            coordinator.account.device_data(coordinator.serial), coordinator.serial
-        )
 
     @property
     @override

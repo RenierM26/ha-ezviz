@@ -4,7 +4,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, override
 
-from pyezvizapi.client import EzvizClient
 from pyezvizapi.constants import SoundMode, SupportExt
 from pyezvizapi.exceptions import HTTPError, PyEzvizError
 from pyezvizapi.feature import (
@@ -29,7 +28,7 @@ from .coordinator import EzvizDataUpdateCoordinator
 from .entity import EzvizEntity
 from .errors import request_error
 from .runtime import EzvizConfigEntry
-from .setting_commands import prepare_select
+from .setting_commands import SettingSetter, prepare_select
 from .utility import (
     has_lens_defog,
     linked_tracking_takeover_enabled,
@@ -55,7 +54,7 @@ class EzvizSelectEntityDescription(SelectEntityDescription):
     # Select mapping
     option_range: list[int]
     get_current_option: Callable[[dict[str, Any]], int]
-    set_current_option: Callable[[EzvizClient, str, int, dict[str, Any]], Any]
+    set_current_option: SettingSetter[int]
     options_fn: Callable[[dict[str, Any]], list[str]] | None = None
 
 
@@ -433,7 +432,9 @@ class EzvizSelect(EzvizEntity, SelectEntity):
         try:
             # Run potentially blocking client call in executor
             await self.async_write_setting(
-                prepare=lambda: prepare_select(self, set_value),
+                prepare=lambda: prepare_select(
+                    self, set_value, self.entity_description.set_current_option
+                ),
             )
         except (HTTPError, PyEzvizError, OSError, TimeoutError) as err:
             raise request_error("Select option", err) from err

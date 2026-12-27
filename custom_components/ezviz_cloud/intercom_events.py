@@ -13,7 +13,7 @@ from homeassistant.core import callback
 from homeassistant.util import dt as dt_util
 
 if TYPE_CHECKING:
-    from .coordinator import EzvizDataUpdateCoordinator
+    from .account import AccountCoordinator
 
 MAX_SEEN_EVENTS = 1024
 MAX_EVENT_AGE = timedelta(minutes=5)
@@ -40,7 +40,7 @@ def event_zones(inventory: dict[str, dict[str, Any]]) -> dict[str, tzinfo]:
 class IntercomEvents:
     """No polling, tasks or timers of its own; all callbacks run on HA's loop."""
 
-    def __init__(self, coordinator: EzvizDataUpdateCoordinator) -> None:
+    def __init__(self, coordinator: AccountCoordinator) -> None:
         """Start without listeners or historical event replay."""
         self.coordinator = coordinator
         self._seen: OrderedDict[tuple[str, str], None] = OrderedDict()

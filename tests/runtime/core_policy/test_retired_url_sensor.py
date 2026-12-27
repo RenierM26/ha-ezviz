@@ -196,7 +196,9 @@ async def test_long_signed_url_stays_internal_and_image_entity_still_loads(
                 monkeypatch.setattr(last_motion, "_fetch_url", fetch)
                 result = await last_motion.async_image()
                 assert result is not None
-                assert PILImage.open(BytesIO(result)).size == (8, 8)
+                with PILImage.open(BytesIO(result)) as decoded:
+                    decoded.load()
+                    assert decoded.size == (8, 8)
                 fetch.assert_awaited_once_with(url)
                 assert {entity.unique_id for entity in actual} == {
                     "CAM001_last_motion_image",

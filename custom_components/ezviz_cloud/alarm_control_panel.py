@@ -140,7 +140,6 @@ class EzvizAlarm(AlarmControlPanelEntity):
 
     async def async_update(self) -> None:
         """Fetch data from EZVIZ."""
-        ezviz_alarm_state_number = "0"
         try:
             ezviz_alarm_state_number = await self.coordinator.async_execute(
                 self.coordinator.ezviz_client.get_group_defence_mode

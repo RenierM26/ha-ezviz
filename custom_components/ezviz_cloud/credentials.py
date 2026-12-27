@@ -13,8 +13,7 @@ from .const import CONF_ENC_KEY, OPTIONS_KEY_CAMERAS
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
-    from .coordinator import EzvizDataUpdateCoordinator
-    from .runtime import EzvizConfigEntry
+    from .account import AccountCoordinator, AccountEntry, AccountRuntime
 
 _MISSING = object()
 
@@ -23,7 +22,9 @@ class CameraOptionsConflict(HomeAssistantError):
     """The camera changed while the user was editing or validating credentials."""
 
 
-def camera_options(entry: EzvizConfigEntry, serial: str) -> dict[str, Any]:
+def camera_options[RuntimeT: AccountRuntime](
+    entry: AccountEntry[RuntimeT], serial: str
+) -> dict[str, Any]:
     """Detach the baseline so another update cannot mutate it in place."""
     return deepcopy(
         dict((entry.options.get(OPTIONS_KEY_CAMERAS, {}) or {}).get(serial, {}))
@@ -31,8 +32,8 @@ def camera_options(entry: EzvizConfigEntry, serial: str) -> dict[str, Any]:
 
 
 @callback
-def build_camera_options(
-    entry: EzvizConfigEntry,
+def build_camera_options[RuntimeT: AccountRuntime](
+    entry: AccountEntry[RuntimeT],
     serial: str,
     patch: Mapping[str, Any],
     *,
@@ -56,14 +57,14 @@ def build_camera_options(
     return {**options, OPTIONS_KEY_CAMERAS: cameras}
 
 
-class CameraCredentials:
+class CameraCredentials[RuntimeT: AccountRuntime]:
     """Serialize device key fetch/change and the resulting local commit together."""
 
     def __init__(
         self,
         hass: HomeAssistant,
-        entry: EzvizConfigEntry | None,
-        coordinator: EzvizDataUpdateCoordinator,
+        entry: AccountEntry[RuntimeT] | None,
+        coordinator: AccountCoordinator,
     ) -> None:
         """Initialize the owner and its cached dependencies."""
         self.hass = hass

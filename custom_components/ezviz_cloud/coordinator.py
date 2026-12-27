@@ -53,7 +53,8 @@ from .setting_writes import SettingWrites
 from .workers import create_critical_task, create_executor_task
 
 if TYPE_CHECKING:
-    from .runtime import EzvizConfigEntry
+    from .account import AccountEntry, AccountRuntime
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -65,18 +66,20 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
 
     data: dict[str, dict[str, Any]]
 
-    def __init__(
+    def __init__[RuntimeT: AccountRuntime](
         self,
         hass: HomeAssistant,
         *,
-        config_entry: EzvizConfigEntry | None,
+        config_entry: AccountEntry[RuntimeT] | None,
         api: EzvizClient,
         api_timeout: int,
     ) -> None:
         """Initialize global EZVIZ data updater."""
         self.ezviz_client = api
         self._api_timeout = api_timeout
-        self.credentials = CameraCredentials(hass, config_entry, self)
+        self.credentials: CameraCredentials[RuntimeT] = CameraCredentials(
+            hass, config_entry, self
+        )
         self.settings = SettingWrites(self)
         self.intercom_events = IntercomEvents(self)
         self._local_devices: dict[str, LocalDevice] = {}
@@ -340,7 +343,11 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
         await asyncio.shield(self._close_task)
 
     async def _async_finish_close(self) -> None:
-        for local in tuple(self._local_rtsp_coordinators.values()):
+        # Snapshot the owned pollers before yielding to HA's shutdown hooks.
+        pollers: tuple[DataUpdateCoordinator[bool], ...] = tuple(
+            self._local_rtsp_coordinators.values()
+        )
+        for local in pollers:
             await local.async_shutdown()
         pending = tuple(self._action_futures)
         if self._poll_future is not None:

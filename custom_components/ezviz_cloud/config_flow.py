@@ -148,6 +148,7 @@ class EzvizConfigFlow(config_entries.ConfigFlow):
                     user_input[CONF_REGION], user_input.get(CONF_URL)
                 )
             except probatio.Invalid:
+                api_url = None
                 errors["base"] = "invalid_url"
 
             try:
@@ -155,9 +156,10 @@ class EzvizConfigFlow(config_entries.ConfigFlow):
                     user_input.get(CONF_TIMEOUT, DEFAULT_TIMEOUT)
                 )
             except probatio.Invalid:
+                timeout = None
                 errors[CONF_TIMEOUT] = "invalid_timeout"
 
-            if not errors:
+            if api_url is not None and timeout is not None:
                 try:
                     identity = await async_login_identity(self.hass, username)
                     client = EzvizClient(
