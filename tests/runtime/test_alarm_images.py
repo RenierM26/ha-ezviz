@@ -1,5 +1,6 @@
 """SDK 3 alarm selection with real images, HA workers and synthetic transport."""
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
@@ -12,7 +13,7 @@ from PIL import Image
 from pyezvizapi.devices.snapshot import CameraState
 import pytest
 
-from custom_components.ezviz_cloud import image
+from custom_components.ezviz_cloud import alarm_images, image
 from custom_components.ezviz_cloud.image import httpx
 from homeassistant.helpers import entity_registry as er
 
@@ -298,4 +299,109 @@ async def test_zero_is_not_a_primary_fallback(hass, monkeypatch, case):
         primary._handle_coordinator_update()
         assert await primary.async_image() is None
     finally:
+        await data.async_close()
+
+
+@pytest.mark.parametrize("case", ["two", "four", "missing", "conflict", "short", "retry"])
+async def test_concurrent_alarm_lenses_share_only_the_record_decode(hass, monkeypatch, case):
+    """One overlapping batch; each entity still validates its own channel and layout."""
+    total = {"four": 4, "missing": 3}.get(case, 2)
+    _, _, data, *_ = entities(hass, lens_total=total)
+    frames = [jpeg(color, 16) for color in ("red", "blue", "green", "yellow")[:total]]
+    channels = list(range(total, 0, -1))
+    if case in ("missing", "short"):
+        channels.remove(1)
+    layout = [1, 2] if case == "conflict" else channels
+    content = tagged(*((i, frames[i - 1]) for i in channels))
+    bodies = [b"mutichhikpic", content] if case == "retry" else [content]
+    push(data, total, customerInfo={"jointChan": layout})
+    joined = asyncio.Event()
+    share = data.async_image_download
+    requests = 0
+
+    async def in_flight(key, operation):
+        nonlocal requests
+        requests += 1
+        if requests % total == 0:
+            joined.set()
+        return await share(key, operation)
+
+    async def fetch(_url):
+        await asyncio.wait_for(joined.wait(), 3)
+        return httpx.Response(200, content=bodies.pop(0))
+
+    monkeypatch.setattr(data, "async_image_download", in_flight)
+    download = AsyncMock(side_effect=fetch)
+    decode = MagicMock(wraps=alarm_images.decode_image_records)
+    monkeypatch.setattr(alarm_images, "decode_image_records", decode)
+    lenses = [
+        image.EzvizLastMotion(hass, data, "CAM001", {}, lens_index=i, lens_total=total)
+        for i in range(1, total + 1)
+    ]
+    for lens in lenses:
+        lens.hass = hass
+        monkeypatch.setattr(lens, "_fetch_url", download)
+    try:
+        if case == "retry":
+            assert await asyncio.gather(*(lens.async_image() for lens in lenses)) == [None] * total
+            joined.clear()
+        expected = [
+            frame if i in channels and case not in ("conflict", "short") else None
+            for i, frame in enumerate(frames, 1)
+        ]
+        assert await asyncio.gather(*(lens.async_image() for lens in lenses)) == expected
+        for lens, frame in zip(lenses, expected, strict=True):
+            if frame is not None:
+                assert await lens.async_image() == frame
+        assert download.await_count == (2 if case == "retry" else 1)
+        assert decode.call_count == download.await_count
+    finally:
+        await data.async_close()
+
+
+@pytest.mark.parametrize("change", ["cancel", "key", "shutdown"])
+async def test_shared_alarm_decode_lifetime(hass, monkeypatch, change):
+    """A cancelled viewer cannot cancel its sibling or publish after invalidation."""
+    entry, _, data, *_ = entities(hass, lens_total=2)
+    push(data, 2, customerInfo={"jointChan": [2, 1]})
+    one, two = jpeg("red", 16), jpeg("blue", 24)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def fetch(_url):
+        started.set()
+        await release.wait()
+        return httpx.Response(200, content=tagged((2, two), (1, one)))
+
+    download = AsyncMock(side_effect=fetch)
+    decode = MagicMock(wraps=alarm_images.decode_image_records)
+    monkeypatch.setattr(alarm_images, "decode_image_records", decode)
+    viewers = []
+    for i in (1, 2):
+        lens = image.EzvizLastMotion(hass, data, "CAM001", {}, lens_index=i, lens_total=2)
+        lens.hass = hass
+        monkeypatch.setattr(lens, "_fetch_url", download)
+        viewers.append(asyncio.create_task(lens.async_image()))
+    try:
+        await asyncio.wait_for(started.wait(), 3)
+        if change == "cancel":
+            viewers[0].cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await viewers[0]
+        elif change == "key":
+            hass.config_entries.async_update_entry(
+                entry, options={"cameras": {"CAM001": {"enc_key": "NEW"}}}
+            )
+        else:
+            data.begin_shutdown()
+        release.set()
+        if change == "cancel":
+            assert await viewers[1] == two
+        else:
+            assert await asyncio.gather(*viewers) == [None, None]
+        download.assert_awaited_once()
+        if change != "shutdown":
+            decode.assert_called_once()
+    finally:
+        release.set()
+        await asyncio.gather(*viewers, return_exceptions=True)
         await data.async_close()

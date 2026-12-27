@@ -38,7 +38,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.util import dt as dt_util
 
-from .alarm_images import AlarmPicture
+from .alarm_images import AlarmPicture, AlarmRecords, decode_alarm_records
 from .channels import (
     async_add_channel_entities,
     capture_signal,
@@ -272,6 +272,16 @@ class EzvizLastMotion(EzvizEntity, ImageEntity):
             return None
         return response
 
+    async def _async_fetch_alarm_records(
+        self, url: str, password: str | None
+    ) -> AlarmRecords | None:
+        """Share only the in-flight download and decode, not the selected image."""
+        if (response := await self._fetch_url(url)) is None:
+            return None
+        return await self.coordinator.async_execute(
+            decode_alarm_records, response.content, password
+        )
+
     @override
     async def _async_load_image_from_url(self, url: str) -> Image | None:
         """Fetch asynchronously and process immutable image inputs off the loop."""
@@ -290,46 +300,55 @@ class EzvizLastMotion(EzvizEntity, ImageEntity):
             self._motion_revision,
             self._image_generation,
         )
-        if response := await self.coordinator.async_image_download(
-            key, lambda: self._fetch_url(url)
-        ):
-            try:
-                if picture is not None and channel is not None:
-                    image_data = await self.coordinator.async_execute(
-                        picture.select, response.content, password, channel
-                    )
-                else:
-                    # Legacy polls and manual captures have no alarm layout.
-                    image_data = await self.coordinator.async_execute(
-                        _process_image_bytes,
-                        response.content,
-                        password,
-                        self._lens_index,
-                        self._lens_total,
-                    )
-            except HomeAssistantError:
-                if self.coordinator.shutting_down:
+        try:
+            if picture is not None and channel is not None:
+                # Never join a legacy request returning an HTTP response. Each
+                # viewer applies its own alarm layout to the immutable records.
+                records = await self.coordinator.async_image_download(
+                    (*key, "alarm_records"),
+                    lambda: self._async_fetch_alarm_records(url, password),
+                )
+                if records is None:
                     return None
-                raise
-            except PyEzvizError:
-                _LOGGER.warning(
-                    "%s: Unable to decode camera image; image not cached",
-                    self.entity_id,
+                image_data = await self.coordinator.async_execute(
+                    picture.select, records, channel
                 )
-                return None
-            if image_data is None:
-                return None
-            if _has_residual_encryption(image_data):
-                _LOGGER.warning(
-                    "%s: Camera image remains encrypted; image not cached",
-                    self.entity_id,
+            else:
+                # Legacy polls and manual captures have no alarm layout.
+                response = await self.coordinator.async_image_download(
+                    key, lambda: self._fetch_url(url)
                 )
+                if response is None:
+                    return None
+                image_data = await self.coordinator.async_execute(
+                    _process_image_bytes,
+                    response.content,
+                    password,
+                    self._lens_index,
+                    self._lens_total,
+                )
+        except HomeAssistantError:
+            if self.coordinator.shutting_down:
                 return None
-            return Image(
-                content=image_data,
-                content_type=infer_image_type(image_data) or "image/jpeg",
+            raise
+        except PyEzvizError:
+            _LOGGER.warning(
+                "%s: Unable to decode camera image; image not cached",
+                self.entity_id,
             )
-        return None
+            return None
+        if image_data is None:
+            return None
+        if _has_residual_encryption(image_data):
+            _LOGGER.warning(
+                "%s: Camera image remains encrypted; image not cached",
+                self.entity_id,
+            )
+            return None
+        return Image(
+            content=image_data,
+            content_type=infer_image_type(image_data) or "image/jpeg",
+        )
 
     @override
     async def async_image(self) -> bytes | None:
