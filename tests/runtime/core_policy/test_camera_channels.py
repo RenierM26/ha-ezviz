@@ -3120,3 +3120,207 @@ async def test_poll_takeover_at_reused_image_url(
         assert coordinator.data["CAM001"]["Motion_Trigger"] is fresh
     finally:
         await coordinator.async_close()
+
+
+def _push_image_id(
+    coordinator: EzvizDataUpdateCoordinator,
+    message_id: str,
+    *,
+    serial: str = "CAM001",
+    channel: int | None = 1,
+    minute: int = 2,
+    path: str | None = None,
+) -> None:
+    """Deliver one camera-local image push, independently of its download URL."""
+    ext: dict[str, object] = {
+        "channel_type": 1,
+        "msgId": message_id,
+        "time": f"2026-11-08 12:{minute:02}:00",
+        "image": f"https://images.example.invalid/{path or message_id}",
+        "alert_type_code": 10002,
+    }
+    if channel is not None:
+        ext["channel_no"] = channel
+    coordinator.merge_mqtt_update(serial, {"ext": ext})
+
+
+@pytest.mark.parametrize(("replay", "path"), [("A", "A"), ("A", "renewed"), ("B", "B")])
+async def test_same_time_image_replays_after_poll(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, replay: str, path: str
+) -> None:
+    """A poll replaces all earlier images at that second, not just the last ID."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+    row = _alarm_poll(coordinator, monkeypatch, stamp="2026-11-08 12:00:00")
+    await coordinator.async_refresh()
+    target = image.EzvizLastMotion(hass, coordinator, "CAM001", {})
+    platform = await add(hass, target, "image")
+    channel = camera_channels(coordinator.data["CAM001"])[0]
+    lens = camera.EzvizChannelCamera(hass, coordinator, "CAM001", channel)
+    frames = {
+        "A": jpeg("red"),
+        "B": jpeg("blue"),
+        "poll": jpeg("green"),
+        "C": jpeg("yellow"),
+    }
+
+    async def get(url: str, **_kwargs: object) -> httpx.Response:
+        request = httpx.Request("GET", url)
+        name = request.url.path.lstrip("/")
+        body = frames["A" if name == "renewed" else name]
+        if name == "poll":
+            body = (
+                b"mutichhikpic\x81\xfe"
+                + pack(">HHII", 1, 0xCAFE, 4 + len(body), len(body))
+                + body
+            )
+        return httpx.Response(200, content=body, request=request)
+
+    async def check(name: str) -> None:
+        previews = await target.async_image(), await lens.async_camera_image()
+        assert previews == (frames[name], frames[name])
+        assert coordinator.data["CAM001"]["Motion_Trigger"] is (name != "poll")
+
+    monkeypatch.setattr(target, "_fetch_url", get)
+    monkeypatch.setattr(
+        image, "get_async_client", lambda _hass: SimpleNamespace(get=get)
+    )
+    try:
+        for name in ("A", "B"):
+            _push_image_id(coordinator, name)
+            await check(name)
+        row["last_alarm_time"] = "2026-11-08 12:03:00"
+        await coordinator.async_refresh()
+        await check("poll")
+        _push_image_id(coordinator, replay, path=path)
+        await check("poll")
+        for _ in range(2):
+            await coordinator.async_refresh()
+            await check("poll")
+
+        # Accept an unseen ID at the same time without reviving A or B.
+        _push_image_id(coordinator, "C")
+        await check("C")
+        for name in ("A", "B"):
+            _push_image_id(coordinator, name)
+            await check("C")
+        _push_image_id(coordinator, "A", minute=4)
+        await check("A")
+    finally:
+        await platform.async_reset()
+        await coordinator.async_close()
+
+
+@pytest.mark.parametrize("first_channel", [1, None])
+async def test_same_time_image_ids_are_local(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, first_channel: int | None
+) -> None:
+    """An ID retired for Last Motion can be new on another lens or camera."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+    row = _alarm_poll(coordinator, monkeypatch, stamp="2026-11-08 12:00:00")
+    try:
+        await coordinator.async_refresh()
+        _push_image_id(coordinator, "A", channel=first_channel)
+        _push_image_id(coordinator, "B")
+        _push_image_id(coordinator, "other", channel=2)
+        row["last_alarm_time"] = "2026-11-08 12:03:00"
+        await coordinator.async_refresh()
+
+        _push_image_id(coordinator, "A", channel=2)
+        assert coordinator.channel_image_sources("CAM001", "Video_1:2")[0][0].endswith(
+            "/A"
+        )
+        _push_image_id(coordinator, "A")
+        assert coordinator.channel_image_sources("CAM001", "Video:1")[0][1] is (
+            first_channel is None
+        )
+        assert coordinator.last_motion_source("CAM001").url == row["last_alarm_pic"]
+        assert coordinator.data["CAM001"]["Motion_Trigger"] is False
+
+        coordinator.data["CAM002"] = dict(row)
+        coordinator.inventory_data["CAM002"] = dict(row)
+        _push_image_id(coordinator, "A", serial="CAM002")
+        assert coordinator.data["CAM002"]["last_alarm_pic"].endswith("/A")
+        assert coordinator.channel_image_sources("CAM002", "Video:1")[0][1]
+    finally:
+        await coordinator.async_close()
+
+
+async def test_same_time_image_history_bound(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep the latest 64 distinct IDs per timestamp, not 64 deliveries."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+    row = _alarm_poll(coordinator, monkeypatch, stamp="2026-11-08 12:00:00")
+    try:
+        await coordinator.async_refresh()
+        for index in range(65):
+            _push_image_id(coordinator, str(index))
+        for _ in range(64):
+            _push_image_id(coordinator, "64")
+        row["last_alarm_time"] = "2026-11-08 12:03:00"
+        await coordinator.async_refresh()
+        _push_image_id(coordinator, "1")
+        assert coordinator.last_motion_source("CAM001").url == row["last_alarm_pic"]
+        assert not coordinator.channel_image_sources("CAM001", "Video:1")[0][1]
+        _push_image_id(coordinator, "0")
+        assert coordinator.data["CAM001"]["last_alarm_pic"].endswith("/0")
+        assert coordinator.channel_image_sources("CAM001", "Video:1")[0][1]
+    finally:
+        await coordinator.async_close()
+
+
+async def test_same_time_image_ids_reset_on_later_occurrence(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reusing the ID and URL later advances both clocks, even without a poll."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+    _alarm_poll(coordinator, monkeypatch, stamp="2026-11-08 12:00:00")
+    try:
+        await coordinator.async_refresh()
+        _push_image_id(coordinator, "A")
+        first = coordinator.channel_image_sources("CAM001", "Video:1")[0]
+        _push_image_id(coordinator, "A", minute=4)
+        assert coordinator.channel_image_sources("CAM001", "Video:1")[0] != first
+        _push_image_id(coordinator, "B", minute=3)
+        assert coordinator.channel_image_sources("CAM001", "Video:1")[0][0].endswith(
+            "/A"
+        )
+        assert coordinator.data["CAM001"]["last_alarm_time"] == "2026-11-08 12:04:00"
+    finally:
+        await coordinator.async_close()
+
+
+async def test_same_time_image_multiple_poll_takeovers(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refreshing a current ID or changing clocks cannot drop earlier retirements."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+    row = _alarm_poll(coordinator, monkeypatch, stamp="2026-11-08 12:00:00")
+    try:
+        await coordinator.async_refresh()
+        for name in ("A", "B"):
+            _push_image_id(coordinator, name)
+        row["last_alarm_time"] = "2026-11-08 12:03:00"
+        await coordinator.async_refresh()
+        _push_image_id(coordinator, "C")
+        _push_image_id(coordinator, "C", path="renewed")
+        assert coordinator.data["CAM001"]["last_alarm_pic"].endswith("/renewed")
+        assert coordinator.channel_image_sources("CAM001", "Video:1")[0][0].endswith(
+            "/renewed"
+        )
+
+        row["last_alarm_time"] = "2026-11-08 12:04:00"
+        await coordinator.async_refresh()
+        for zone, hour in (("America/New_York", "07"), (None, "12")):
+            row.update(cam_timezone=zone, last_alarm_time=f"2026-11-08 {hour}:04:00")
+            await coordinator.async_refresh()
+            for name in ("A", "B", "C"):
+                _push_image_id(coordinator, name)
+                assert (
+                    coordinator.last_motion_source("CAM001").url
+                    == row["last_alarm_pic"]
+                )
+                assert not coordinator.channel_image_sources("CAM001", "Video:1")[0][1]
+                assert coordinator.data["CAM001"]["Motion_Trigger"] is False
+    finally:
+        await coordinator.async_close()

@@ -62,10 +62,13 @@ progress against the poll timestamp it saw when the push arrived. If the
 poll switches between host and camera time, the first reading on the new
 clock sets a new baseline. The clock change alone doesn't replace a picture.
 
-Once a newer poll takes over, neither a timezone change nor a replay of
-the earlier push restores the old picture. HA remembers this separately
-for Last Motion and each lens, even if nobody opened the preview. A lens
-can still use its own push as a fallback if the poll has no view for it.
+Last Motion and each lens separately remember up to 64 distinct image
+message IDs at their latest push timestamp, in memory only. If A and B
+arrive at the same time and a newer poll replaces them, replaying either
+ID cannot restore the old picture, even with a refreshed URL or a change
+in camera timezone. A new ID at that time or the same ID at a later time
+can still supply a new picture. A lens can fall back to its own push if
+the poll has no view for it.
 
 Once a poll clears motion, a repeat of the same camera's message ID and
 timestamp can update details of a still-current picture without triggering
