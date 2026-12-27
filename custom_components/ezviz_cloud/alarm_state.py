@@ -95,19 +95,18 @@ def _image_offset(value: object) -> tzinfo | None:
 
 def _image_time(value: object, zone: tzinfo | None = None) -> datetime | None:
     """Keep wall times naive unless given a zone; canonicalize instants to UTC."""
+    if type(value) is not int and not isinstance(value, str):
+        return None
     try:
         if isinstance(value, str) and not value.isdecimal():
-            stamp = datetime.fromisoformat(value)
-            return _in_zone(stamp, zone)
-        if type(value) is int or isinstance(value, str):
-            epoch = int(value)
-            if epoch > 0:
-                return datetime.fromtimestamp(
-                    epoch / 1000 if epoch >= 10**12 else epoch, UTC
-                )
+            return _in_zone(datetime.fromisoformat(value), zone)
+        epoch = int(value)
+        if epoch <= 0:
+            return None
+        return datetime.fromtimestamp(epoch / 1000 if epoch >= 10**12 else epoch, UTC)
     except ValueError, OverflowError, OSError:
-        pass
-    return None
+        # Invalid or out-of-range device times cannot establish image order.
+        return None
 
 
 def _in_zone(stamp: datetime | None, zone: tzinfo | None) -> datetime | None:
