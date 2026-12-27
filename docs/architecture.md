@@ -30,7 +30,10 @@ Motion image. HA listener updates, lens notifications and intercom delivery
 stay outside the helper.
 
 Concurrent Last Motion viewers with the same alarm request share the fetch
-and SDK record decode only while the request is in flight. Each viewer
+and SDK record decode only while the request is in flight. A change of URL,
+push channel or layout starts a new revision even at the same timestamp
+with a missing or reused message ID. Per-entity cache counters can coincide
+across lenses, so they cannot identify the picture on their own. Each viewer
 selects its own channel and rejects stale results before caching a frame.
 Manual captures, legacy polls and camera previews keep their own paths.
 

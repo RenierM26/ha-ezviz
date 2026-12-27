@@ -1,16 +1,26 @@
 """Alarm ordering, per-lens replay protection and Last Motion revisions."""
 
 import asyncio
+from collections.abc import Callable, Coroutine
 from dataclasses import replace
 from datetime import UTC, datetime
 from struct import pack
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from custom_components.ezviz_cloud import camera, event, image, mqtt, sensor
+from custom_components.ezviz_cloud import (
+    alarm_images,
+    camera,
+    event,
+    image,
+    mqtt,
+    sensor,
+)
 from custom_components.ezviz_cloud.const import DOMAIN
 from custom_components.ezviz_cloud.coordinator import EzvizDataUpdateCoordinator
 from custom_components.ezviz_cloud.image import httpx
+from pyezvizapi import ImageRecord
 from pyezvizapi.devices.channels import camera_channels
 from pyezvizapi.devices.snapshot import CameraState
 import pytest
@@ -1184,4 +1194,122 @@ async def test_last_motion_reused_url_late_lens_cannot_join_old_request(
         await old
         for platform in platforms:
             await platform.async_reset()
+        await coordinator.async_close()
+
+
+@pytest.mark.parametrize("message_id", [None, "same"])
+async def test_last_motion_decode_is_bound_to_the_pushed_picture(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, message_id: str | None
+) -> None:
+    """A channel change must not reuse a sibling's decode after its HTTP request."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+    row = _alarm_poll(coordinator, monkeypatch)
+    channels = row["resourceInfos"]
+    assert isinstance(channels, list)
+    row["resourceInfos"] = channels[:1]
+    await coordinator.async_refresh()
+    first = image.EzvizLastMotion(hass, coordinator, "CAM001", {}, lens_total=2)
+    second = image.EzvizLastMotion(
+        hass, coordinator, "CAM001", {}, lens_index=2, lens_total=2
+    )
+    platforms = [await add(hass, lens, "image") for lens in (first, second)]
+    url = "https://images.example.invalid/reused"
+    primary, sibling = jpeg("red"), jpeg("blue")
+    fetch = AsyncMock(
+        side_effect=[httpx.Response(200, content=frame) for frame in (sibling, primary)]
+    )
+    for lens in (first, second):
+        monkeypatch.setattr(lens, "_fetch_url", fetch)
+
+    def push(channel: int) -> None:
+        ext: dict[str, object] = {
+            "channel_type": 1,
+            "channel_no": channel,
+            "image": url,
+            "time": "2026-11-08T12:02:00Z",
+        }
+        if message_id is not None:
+            ext["msgId"] = message_id
+        coordinator.merge_mqtt_update("CAM001", {"ext": ext})
+
+    decoding, release = asyncio.Event(), Event()
+    decode = alarm_images.decode_image_records
+
+    def pause_sibling(
+        content: bytes, password: str | None, *, preserve_zero_channel: bool
+    ) -> tuple[ImageRecord, ...]:
+        if content == sibling:
+            hass.loop.call_soon_threadsafe(decoding.set)
+            assert release.wait(5)
+        return decode(content, password, preserve_zero_channel=preserve_zero_channel)
+
+    share = coordinator.async_image_download
+
+    async def load_primary(
+        key: tuple[object, ...],
+        operation: Callable[[], Coroutine[object, object, object]],
+    ) -> object:
+        # Resume the old decoder only after the new request looks up its key.
+        hass.loop.call_soon(release.set)
+        return await share(key, operation)
+
+    monkeypatch.setattr(alarm_images, "decode_image_records", pause_sibling)
+    push(2)
+    # Restoring channel 2 invalidates only its entity's channel selection.
+    row["resourceInfos"] = channels
+    await coordinator.async_refresh()
+    pending = asyncio.create_task(second.async_image())
+    try:
+        await asyncio.wait_for(decoding.wait(), 3)
+        fetch.assert_awaited_once_with(url)
+        monkeypatch.setattr(coordinator, "async_image_download", load_primary)
+        push(1)
+        returned = await asyncio.wait_for(first.async_image(), 3)
+        assert await pending is None
+        assert second._cached_image is None
+        cached = await first.async_image()
+        assert returned == cached == primary
+        assert first._cached_image is not None
+        assert first._cached_image.content == primary
+        assert fetch.await_count == 2
+    finally:
+        release.set()
+        await pending
+        for platform in platforms:
+            await platform.async_reset()
+        await coordinator.async_close()
+
+
+@pytest.mark.parametrize("change", ["url", "layout"])
+async def test_last_motion_revision_identifies_the_whole_picture(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """An exact replay can share work, but changing and restoring a picture cannot."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+
+    def revision(alternate: bool) -> int:
+        path = "renewed" if alternate and change == "url" else "original"
+        layout = [2, 1] if alternate and change == "layout" else [1, 2]
+        coordinator.merge_mqtt_update(
+            "CAM001",
+            {
+                "ext": {
+                    "channel_no": 1,
+                    "image": f"https://images.example.invalid/{path}",
+                    "time": "2026-11-08T12:02:00Z",
+                    "customerInfo": {"jointChan": layout},
+                    "msgId": "same",
+                }
+            },
+        )
+        return coordinator.last_motion_source("CAM001").revision
+
+    try:
+        original = revision(False)
+        assert revision(False) == original
+        changed = revision(True)
+        assert changed != original
+        assert revision(True) == changed
+        assert revision(False) not in (original, changed)
+    finally:
         await coordinator.async_close()

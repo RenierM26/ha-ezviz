@@ -417,11 +417,13 @@ class AlarmState:
             or picture.customer_info is None
         ):
             return None
-        # A new alarm may reuse both the URL and the lens layout. Keep its
-        # identity independent of poll timestamps and motion trigger history.
+        # Local cache generations can coincide across lenses. Only reuse an
+        # in-flight decode for the same alarm, URL and channel/layout metadata.
         if (
             previous_motion is not None
             and not previous_motion.superseded
+            and previous_motion.url == ext["image"]
+            and previous_motion.picture == picture
             and (
                 original == previous_motion.original_time
                 or (stamp is not None and stamp == previous_motion.source_time)
