@@ -5,7 +5,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import override
 
+from pyezvizapi import ImageRecord
 from pyezvizapi.devices.images import decode_image_records, select_alarm_image
+
+type AlarmRecords = tuple[ImageRecord, ...]
+
+
+def decode_alarm_records(content: bytes, password: str | None) -> AlarmRecords:
+    """Decode a whole alarm once, before applying any viewer's channel selection."""
+    return decode_image_records(content, password, preserve_zero_channel=True)
 
 
 def _same_value(left: object, right: object) -> bool:
@@ -56,11 +64,8 @@ class AlarmPicture:
             return None
         return cls(ext.get("channel_no"), info)
 
-    def select(
-        self, content: bytes, password: str | None, channel: int
-    ) -> bytes | None:
-        """Decode the original response off-loop, without a positional retry."""
-        records = decode_image_records(content, password, preserve_zero_channel=True)
+    def select(self, records: AlarmRecords, channel: int) -> bytes | None:
+        """Select this lens off-loop, without a positional retry."""
         # A single untagged view needs positive source attribution. Zero is
         # only a provisional primary, never an alias for another push channel.
         untagged = len(records) == 1 and records[0].channel_id is None

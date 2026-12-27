@@ -48,7 +48,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 
 from tests.runtime.core_policy import test_camera_channels
-from tests.runtime.core_policy.test_camera_channels import add, dual
+from tests.runtime.core_policy.camera_helpers import add, dual
 
 integration = test_camera_channels.integration
 
