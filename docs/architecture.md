@@ -12,12 +12,33 @@ This describes current contracts; it is not a proposal to replace working owners
 | Installation identity, staged login, canonical token snapshot | `tokens.py` | Acknowledge durable private Store writes; retain opaque SDK fields, shared locks and revisions; reject stale writers. |
 | Committed per-camera options and key changes | `credentials.py` | Serialize device operation and local commit; reject conflicting edits; do not resurrect removed entries. |
 | Account polling, accepted inventory and command executor ownership | `coordinator.py`, `workers.py` | One shared poll owner; retain pending work through cancellation/unload; native tests block network/DNS. |
+| Alarm ordering and replay | `alarm_state.py` | Keep independent camera and lens image histories. Motion-trigger deduplication is separate from image revisions and lens events. |
 | Push start, retry, fatal classification, status readback hints and cached event projection | `mqtt.py` | Polling remains independent; authenticate only for actual auth failures; never read lock-held SDK diagnostics on the event loop. |
 | Account lifetime and cleanup | `RuntimeCleanup`, `entry.runtime_data` | Stop push and outstanding work before closing HTTP; retain ownership when foreground unload times out or cleanup fails. |
 | Entity presentation and actions | Canonical HA platform modules | Preserve unique IDs/action names; use shared availability, cached observations and safe errors rather than guessing permissions. |
 | Shared availability and inventory commands | `availability.py`, `inventory.py`, `entity.py` | Offline/missing/stale state is not available; no optimistic plug state update before accepted polling. |
 | Images, media and proxy requests | `image.py`, `camera.py`, `media_source.py`, `views.py` | Respect account ownership; execute blocking CPU/network boundaries appropriately; serialize stream creation/removal. |
 | Diagnostics and repairs | `diagnostics.py`, `repairs.py`, `errors.py` | Export allowlisted cached metadata without secrets; permission/timeouts do not automatically imply reauth or unsupported hardware. |
+
+## Alarm images and references
+
+Each account coordinator owns an `AlarmState`. It passes the accepted poll
+and validated pushes to this helper, which has no HA dependencies. A newer
+poll can retire pushed images even when no viewer is open. A delayed push
+for another lens can still be useful without changing the camera's Last
+Motion image. HA listener updates, lens notifications and intercom delivery
+stay outside the helper.
+
+Concurrent Last Motion viewers with the same alarm request share the fetch
+and SDK record decode only while the request is in flight. Each viewer
+selects its own channel and rejects stale results before caching a frame.
+Manual captures, legacy polls and camera previews keep their own paths.
+
+The coordinator indexes registered media references in both directions.
+Browsing may register an image; resolving an identifier may only look it up.
+Neither duplicate registration nor resolution refreshes a reference's age.
+The oldest record and its reverse entry expire together at the 1,024-record
+limit. A lookup does not replace account, camera or lens validation.
 
 ## Camera setting notifications
 

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Speed up alarm history lookups and avoid decoding the same alarm
+  repeatedly when several Last Motion lenses load it at once. Each lens
+  still selects its own image.
 - Protect camera alarm and motion state from delayed image pushes, even
   without a lens number. Do not reject a camera-local alarm based on an
   unrelated host clock. Last Motion and lens previews keep the pushed
