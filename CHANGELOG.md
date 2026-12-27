@@ -7,8 +7,10 @@
   unrelated host clock. Last Motion and lens previews keep the pushed
   picture across unchanged polls. Preserve push ordering and replay
   detection when the camera timezone appears or disappears. Replays can
-  add picture details without reactivating motion. Raw events, lens events
-  and intercom events keep their own delivery rules.
+  add details to the current picture without reactivating motion. Once a
+  newer poll replaces it, neither a replay nor a timezone change brings
+  the older picture back. Raw events, lens events and intercom events keep
+  their own delivery rules.
 - Add [push delivery diagnostics](docs/troubleshooting.md#push-delivery)
   and seven optional account-level sensors. These read local counters and
   connection state without polling devices.

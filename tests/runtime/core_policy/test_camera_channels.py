@@ -2922,3 +2922,201 @@ async def test_poll_resumes_after_clock_change(
             )
     finally:
         await coordinator.async_close()
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "replay"),
+    [
+        (None, None, "exact"),
+        (None, None, "renewed"),
+        (None, "America/New_York", None),
+        ("America/New_York", None, None),
+        (None, "America/New_York", "exact"),
+        ("America/New_York", None, "exact"),
+    ],
+)
+async def test_poll_keeps_superseded_push_out_of_both_previews(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    before: str | None,
+    after: str | None,
+    replay: str | None,
+) -> None:
+    """A poll that overtook a push stays ahead across replays and clock changes."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+    row = _alarm_poll(
+        coordinator,
+        monkeypatch,
+        zone=before,
+        stamp="2026-11-08 07:00:00" if before else "2026-11-08 12:00:00",
+    )
+    await coordinator.async_refresh()
+    target = image.EzvizLastMotion(hass, coordinator, "CAM001", {})
+    platform = await add(hass, target, "image")
+    channel = camera_channels(coordinator.data["CAM001"])[0]
+    lens = camera.EzvizChannelCamera(hass, coordinator, "CAM001", channel)
+    url = "https://images.example.invalid"
+    pushed, polled, latest = jpeg("red"), jpeg("green"), jpeg("blue")
+    bodies = {"/push": pushed, "/renewed": pushed, "/poll": polled, "/next": latest}
+
+    async def get(url: str, **_kwargs: object) -> httpx.Response:
+        request = httpx.Request("GET", url)
+        body = bodies[request.url.path]
+        if request.url.path == "/poll":
+            body = (
+                b"mutichhikpic\x81\xfe"
+                + pack(">HHII", 1, 0xCAFE, 4 + len(body), len(body))
+                + body
+            )
+        return httpx.Response(200, content=body, request=request)
+
+    monkeypatch.setattr(target, "_fetch_url", get)
+    monkeypatch.setattr(
+        image, "get_async_client", lambda _hass: SimpleNamespace(get=get)
+    )
+    hour = "07" if before or after else "12"
+    ext = {
+        "channel_type": 1,
+        "channel_no": 1,
+        "msgId": "first",
+        "time": f"2026-11-08 {hour}:02:00",
+        "image": f"{url}/push",
+        "alert_type_code": 10002,
+    }
+
+    async def check_poll() -> None:
+        assert target.image_url == row["last_alarm_pic"]
+        assert await target.async_image() == polled
+        assert await lens.async_camera_image() == polled
+        assert coordinator.data["CAM001"]["last_alarm_time"] == row["last_alarm_time"]
+        assert coordinator.data["CAM001"]["Motion_Trigger"] is False
+
+    try:
+        coordinator.merge_mqtt_update("CAM001", {"ext": ext})
+        assert await target.async_image() == pushed
+        assert await lens.async_camera_image() == pushed
+        row["last_alarm_time"] = (
+            "2026-11-08 07:03:00" if before else "2026-11-08 12:03:00"
+        )
+        await coordinator.async_refresh()
+        await check_poll()
+
+        if before != after:
+            row.update(
+                cam_timezone=after,
+                last_alarm_time="2026-11-08 07:03:00"
+                if after
+                else "2026-11-08 12:03:00",
+            )
+            await coordinator.async_refresh()
+        if replay:
+            repeat = dict(ext)
+            if replay == "renewed":
+                repeat["image"] = f"{url}/renewed"
+            coordinator.merge_mqtt_update("CAM001", {"ext": repeat})
+        await check_poll()
+        for _ in range(2):
+            await coordinator.async_refresh()
+            await check_poll()
+
+        # Reusing the message ID at a later time is a new alarm.
+        next_alarm = {**ext, "time": f"2026-11-08 {hour}:04:00", "image": f"{url}/next"}
+        coordinator.merge_mqtt_update("CAM001", {"ext": next_alarm})
+        assert coordinator.data["CAM001"]["Motion_Trigger"] is True
+        assert await target.async_image() == latest
+        assert await lens.async_camera_image() == latest
+    finally:
+        await platform.async_reset()
+        await coordinator.async_close()
+
+
+@pytest.mark.parametrize("channel", [None, 1])
+async def test_superseded_push_before_first_image_read(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    channel: int | None,
+) -> None:
+    """Poll acceptance, not reading an entity, decides which image is current."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+    row = _alarm_poll(coordinator, monkeypatch, stamp="2026-11-08 12:00:00")
+    ext = {
+        "msgId": "original",
+        "image": "https://images.example.invalid/original",
+        "time": "2026-11-08 12:02:00",
+    }
+    if channel is not None:
+        ext["channel_no"] = channel
+    try:
+        await coordinator.async_refresh()
+        coordinator.merge_mqtt_update("CAM001", {"ext": ext})
+        row["last_alarm_time"] = "2026-11-08 12:03:00"
+        await coordinator.async_refresh()
+        row["cam_timezone"] = "UTC+00:00"
+        await coordinator.async_refresh()
+        assert coordinator.last_motion_source("CAM001").url == row["last_alarm_pic"]
+        if channel is not None:
+            assert not coordinator.channel_image_sources("CAM001", "Video:1")[0][1]
+        row["cam_timezone"] = None
+        await coordinator.async_refresh()
+        coordinator.merge_mqtt_update("CAM001", {"ext": ext})
+        assert coordinator.last_motion_source("CAM001").url == row["last_alarm_pic"]
+        assert coordinator.data["CAM001"]["Motion_Trigger"] is False
+    finally:
+        await coordinator.async_close()
+
+
+@pytest.mark.parametrize(
+    ("first_id", "next_id", "minute", "fresh"),
+    [
+        (None, None, 2, False),
+        ("first", "first", 2, False),
+        ("first", "other", 2, True),
+        ("first", "first", 4, True),
+    ],
+)
+async def test_poll_takeover_at_reused_image_url(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    first_id: str | None,
+    next_id: str | None,
+    minute: int,
+    fresh: bool,
+) -> None:
+    """Only a fresh alarm may restore the push layout at a reused image URL."""
+    coordinator, _, _ = dual(hass, monkeypatch)
+    row = _alarm_poll(coordinator, monkeypatch, stamp="2026-11-08 12:00:00")
+
+    def push(message_id: str | None, minute: int) -> None:
+        coordinator.merge_mqtt_update(
+            "CAM001",
+            {
+                "ext": {
+                    "channel_no": 1,
+                    "channel_type": 1,
+                    "msgId": message_id,
+                    "time": f"2026-11-08 12:{minute:02}:00",
+                    "image": row["last_alarm_pic"],
+                    "customerInfo": {"jointChan": [2, 1]},
+                }
+            },
+        )
+
+    try:
+        await coordinator.async_refresh()
+        push(first_id, 2)
+        row["last_alarm_time"] = "2026-11-08 12:02:00"
+        await coordinator.async_refresh()
+        assert coordinator.last_motion_source("CAM001").picture is not None
+        assert coordinator.channel_image_sources("CAM001", "Video:1")[0][1]
+
+        row["last_alarm_time"] = "2026-11-08 12:03:00"
+        await coordinator.async_refresh()
+        assert coordinator.last_motion_source("CAM001").picture is None
+        assert not coordinator.channel_image_sources("CAM001", "Video:1")[0][1]
+
+        push(next_id, minute)
+        assert (coordinator.last_motion_source("CAM001").picture is not None) is fresh
+        assert coordinator.channel_image_sources("CAM001", "Video:1")[0][1] is fresh
+        assert coordinator.data["CAM001"]["Motion_Trigger"] is fresh
+    finally:
+        await coordinator.async_close()

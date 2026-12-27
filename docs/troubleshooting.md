@@ -62,8 +62,14 @@ progress against the poll timestamp it saw when the push arrived. If the
 poll switches between host and camera time, the first reading on the new
 clock sets a new baseline. The clock change alone doesn't replace a picture.
 
+Once a newer poll takes over, neither a timezone change nor a replay of
+the earlier push restores the old picture. HA remembers this separately
+for Last Motion and each lens, even if nobody opened the preview. A lens
+can still use its own push as a fallback if the poll has no view for it.
+
 Once a poll clears motion, a repeat of the same camera's message ID and
-timestamp can update picture details without triggering motion again.
+timestamp can update details of a still-current picture without triggering
+motion again.
 HA retains the original camera time as well as the normalized instant
 when available, so gaining or losing timezone information does not turn
 a replay into a new alarm or let an older push replace the image.

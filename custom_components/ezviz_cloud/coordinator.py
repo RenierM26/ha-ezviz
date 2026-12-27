@@ -67,6 +67,8 @@ class PushedChannelImage:
     source_time: datetime | None
     poll_time: datetime | None
     original_time: datetime | None
+    message_id: str | None = field(repr=False)
+    superseded: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +80,8 @@ class MotionSource:
     picture: AlarmPicture | None = None
     poll_time: datetime | None = None
     original_time: datetime | None = None
+    message_id: str | None = field(default=None, repr=False)
+    superseded: bool = False
 
 
 def _image_offset(value: object) -> tzinfo | None:
@@ -164,14 +168,29 @@ def _older(
     )
 
 
-def _older_push(
+def _stale_push(
     stamp: datetime | None,
     original: datetime | None,
     previous: MotionSource | PushedChannelImage | None,
+    *,
+    message_id: str | None,
+    url: str,
 ) -> bool:
-    """Use the same camera's original clock if its timezone appeared or vanished."""
+    """Reject older pictures and repeats of an image a poll already replaced."""
     if previous is None:
         return False
+    # A repeated event can refresh its URL, but must not reset the poll
+    # watermark. Without a usable ID require the original URL as well.
+    if (
+        previous.superseded
+        and message_id == previous.message_id
+        and (message_id is not None or url == previous.url)
+        and (
+            (original is not None and original == previous.original_time)
+            or (stamp is not None and stamp == previous.source_time)
+        )
+    ):
+        return True
     if _comparable(stamp, previous.source_time):
         return _older(stamp, previous.source_time)
     return _older(original, previous.original_time, same_source=True)
@@ -500,8 +519,16 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
     def _track_poll_clock[T: (MotionSource, PushedChannelImage)](
         self, serial: str, pushed: T
     ) -> T:
-        """Start a new watermark if the SDK changes between host and camera time."""
+        """Record a poll takeover at refresh, independently of image readers."""
+        if pushed.superseded:
+            return pushed
         stamp = self._poll_image_time(serial)
+        url = self.inventory_data[serial].get("last_alarm_pic")
+        if url and _poll_advanced(stamp, pushed):
+            # A matching unzoned poll confirms the picture, not a new alarm.
+            if stamp == pushed.source_time and url == pushed.url:
+                return replace(pushed, poll_time=stamp)
+            return replace(pushed, superseded=True)
         if (
             stamp is not None
             and pushed.poll_time is not None
@@ -520,15 +547,13 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
             row.get("last_alarm_time"), self._image_zones.get(serial)
         )
         pushed = self._motion_pushes.get(serial)
-        if pushed is not None:
+        if pushed is not None and not pushed.superseded:
             push_time = pushed.source_time
             # A matching picture can retain its layout without ordering the
             # two clocks. A different URL at the same time must not inherit it.
             if row_time is not None and row_time == push_time and url == pushed.url:
                 return pushed
-            if _older(push_time, row_time):
-                del self._motion_pushes[serial]
-            elif _older(row_time, push_time) or (
+            if _older(row_time, push_time) or (
                 not _comparable(row_time, push_time)
                 and not _poll_advanced(row_time, pushed)
             ):
@@ -555,24 +580,19 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
         if polled is None:
             return (observed,)
 
-        if _poll_advanced(self._poll_image_time(serial), pushed):
+        if pushed.superseded or _poll_advanced(self._poll_image_time(serial), pushed):
             return polled, observed
         return observed, polled
 
     def _motion_replayed(
         self,
         serial: str,
-        message_id: object,
+        message_id: str | None,
         original: datetime | None,
         stamp: datetime | None,
     ) -> bool:
         """Remember one trigger under both its camera time and equivalent instant."""
-        if (
-            original is None
-            or stamp is None
-            or not isinstance(message_id, str)
-            or not message_id.strip()
-        ):
+        if original is None or stamp is None or message_id is None:
             return False
         key = (serial, message_id, original)
         instant = (serial, message_id, stamp)
@@ -613,6 +633,9 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
         original = _image_time(ext.get("time"))
         stamp = _in_zone(original, zone)
         poll_time = self._poll_image_time(serial)
+        message_id = ext.get("msgId")
+        if not isinstance(message_id, str) or not message_id.strip():
+            message_id = None
         notification = camera_channel_notification(self.data[serial], mqtt_data)
         if notification is not None:
             key = (serial, notification.channel.key)
@@ -623,10 +646,17 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
             previous = self.channel_images.get(key)
             if (
                 notification.image_url is not None
-                and not _older_push(stamp, original, previous)
+                and not _stale_push(
+                    stamp,
+                    original,
+                    previous,
+                    message_id=message_id,
+                    url=notification.image_url,
+                )
                 and (
                     not already_seen
                     or previous is None
+                    or previous.superseded
                     or previous.url != notification.image_url
                 )
             ):
@@ -637,6 +667,7 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
                     source_time=stamp,
                     poll_time=poll_time,
                     original_time=original,
+                    message_id=message_id,
                 )
             if notification.event_id is not None:
                 event_key = (*key, notification.event_id)
@@ -655,7 +686,13 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
         # Raw, intercom and per-lens occurrences are independent of the latest
         # device alarm. A different lens can have a new event for that lens
         # even when the device has already reported a newer alarm elsewhere.
-        if _older_push(stamp, original, self._motion_pushes.get(serial)):
+        if _stale_push(
+            stamp,
+            original,
+            self._motion_pushes.get(serial),
+            message_id=message_id,
+            url=ext["image"],
+        ):
             return
         picture = AlarmPicture.from_push(ext)
         current = self.data[serial]
@@ -681,6 +718,7 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
             deepcopy(picture),
             poll_time=poll_time,
             original_time=original,
+            message_id=message_id,
         )
         changes = {
             "last_alarm_type_code": ext.get("alert_type_code"),
@@ -692,7 +730,7 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
         if (
             intercom_event is None
             and intercom_event_type(ext.get("alert_type_code")) is None
-            and not self._motion_replayed(serial, ext.get("msgId"), original, stamp)
+            and not self._motion_replayed(serial, message_id, original, stamp)
         ):
             changes["Motion_Trigger"] = True
         if all(self.data[serial].get(key) == value for key, value in changes.items()):
