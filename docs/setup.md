@@ -1,6 +1,6 @@
 # Installation and setup
 
-These instructions cover published **0.4.2** and the upcoming release.
+These instructions cover stable **0.4.2** and release candidate **0.5.0rc1**.
 Check the [release status](../README.md#release-status) first.
 UI names below match the integration's English strings; HA/app translations can
 vary. No account login or physical-device setup was performed to validate this
@@ -12,11 +12,11 @@ rewrite; flow behavior is covered by the native HA tests.
   Register/add/manage devices through that app and current vendor guidance. The
   old account-registration/web-login links are not prerequisites.
 - Check your selected release's HA/Python requirements. Published 0.4.2 requires HA
-  2026.10.4+. The upcoming release requires HA 2026.12.3+. Both require Python
+  2026.10.4+. The 0.5.0rc1 candidate requires HA 2026.12.3+. Both require Python
   3.14.2+. If you cannot upgrade HA to 2026.12.3, stay on EZVIZ 0.4.2. Do not
   replace HA OS/Container's managed Python.
-- Let HA install the SDK. This branch requires `pyezvizapi>=3.1.0`. HA's camera
-  component supplies PyTurboJPEG. For legacy stacked JPEGs, the native
+- Let HA install the SDK. Version 0.5.0rc1 requires `pyezvizapi>=3.1.0`.
+  HA's camera component supplies PyTurboJPEG. For legacy stacked JPEGs, the native
   `libturbojpeg` library must also be available in the HA runtime. Separate
   channel-tagged pictures do not need cropping. See [multi-lens cameras](multi-lens.md).
 - Do not run alongside built-in EZVIZ: HA 2026.12.3 pins `pyezvizapi==2.6.0`
@@ -37,8 +37,9 @@ rewrite; flow behavior is covered by the native HA tests.
   add the same URL with type **Integration**, and select **0.4.2**. See the
   [HACS instructions](https://www.hacs.xyz/docs/faq/custom_repositories/).
 
-Follow the store's restart prompt. Installing from the store does not install
-unpublished changes on `main`.
+Choose **0.4.2** for stable installations. For testing, select **0.5.0rc1**
+only if it is published and offered as a prerelease. Follow the store's restart
+prompt. Installing from the store does not install unpublished changes on `main`.
 
 ### Manual installation
 

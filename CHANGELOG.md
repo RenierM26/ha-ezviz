@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+## 0.5.0rc1
+
+**Release candidate for testing.** The stable release is 0.4.2. Back up Home
+Assistant, including private storage and configuration, before upgrading.
+Do not run this custom integration alongside built-in EZVIZ: they require
+conflicting SDK versions. A rollback may require the matching pre-upgrade
+backup, not just the old integration files.
+
+### Before upgrading
+
+- **Breaking:** Require Home Assistant 2026.12.3 and pyEzvizApi 3.1.0 or
+  newer. Upgrade Home Assistant first or stay on EZVIZ 0.4.2. Stacked JPEG
+  splitting now needs native TurboJPEG (see [setup](docs/setup.md)).
+- **Breaking:** [Alarm, call and offline notification switches](docs/capability-coverage.md#push-notification-switches)
+  appear only after the camera reports the matching setting, excluding
+  reported shared cameras. Calls require doorbell talk (101), not alarm
+  voice (7). After startup or reload, unsupported saved switches can be
+  removed in Home Assistant. Kept IDs are reused if support returns. All
+  three notification switches now appear under **Configuration** and refuse
+  writes without valid state; offline notification `"0"` is off.
+- **Breaking:** Existing camera Wi-Fi signal and SSID sensors report
+  `unavailable` on Ethernet instead of stale wireless values. Otherwise,
+  missing telemetry on a current online camera remains `unknown`. Update
+  [automations that use those states](docs/capability-coverage.md#automation-compatibility).
+
+### Alarm images and recording
+
 - Use the SDK to select alarm pictures for each lens and interpret camera
   timestamps. Last Motion still shares one download and decode across
   viewers. No changes to entity IDs, settings or stored credentials.
@@ -22,41 +49,6 @@
 - Refresh Last Motion when a new push reuses the previous image URL and
   lens layout. A late download from an earlier alarm can no longer fill
   the new alarm's cache.
-- Add [push delivery diagnostics](docs/troubleshooting.md#push-delivery)
-  and seven optional account-level sensors. These read local counters and
-  connection state without polling devices.
-
-- Add optional cloud connectivity, network diagnostics on bulbs/plugs and
-  indoor monitors, and read-only contact/siren setting diagnostics. Camera
-  network sensors can appear after a later poll, using their existing
-  enabled-by-default policy. Registered detector and network sensors survive
-  reloads even if their readings are temporarily missing.
-- **Breaking:** Existing camera Wi-Fi signal and SSID sensors report
-  `unavailable` on Ethernet instead of stale wireless values. Otherwise,
-  missing telemetry on a current online camera remains `unknown`. Update
-  [automations that use those states](docs/capability-coverage.md#automation-compatibility).
-- **Breaking:** [Alarm, call and offline notification switches](docs/capability-coverage.md#push-notification-switches)
-  appear only after the camera reports the matching setting, excluding
-  reported shared cameras. Calls require doorbell talk (101), not alarm
-  voice (7). After startup or reload, unsupported saved switches can be
-  removed in Home Assistant. Kept IDs are reused if support returns. All
-  three notification switches now appear under **Configuration** and refuse
-  writes without valid state; offline notification `"0"` is off.
-- Add an opt-in Human-activated light switch only for cameras reporting the
-  matching mode and a known channel-1 state. Existing switch routes are unchanged.
-- Add opt-in outlet power-loss recovery for online plugs with explicit
-  ownership, capability 189 and unambiguous channel-1 readback. Enabling
-  recovery can restore power after an outage. The relay control is unchanged.
-
-- Request an earlier account refresh after supported Channel-99 camera
-  setting reports. Device status messages are not alarms and no longer
-  reach `ezviz_push_event` through the legacy serial alias.
-
-- **Breaking:** Require Home Assistant 2026.12.3 and pyEzvizApi 3.1.0 or
-  newer. Upgrade Home Assistant first or stay on EZVIZ 0.4.2. Stacked JPEG
-  splitting now needs native TurboJPEG (see [setup](docs/setup.md)).
-- Ignore pushes with conflicting device identifiers before firing events,
-  updating motion or pictures, or requesting a settings refresh.
 - Select Last Motion pictures by channel and alarm layout when supplied;
   retain the layout across stale polls and camera-local timestamps, including
   fixed UTC offsets. Support confirmed channel-zero cameras and reject
@@ -64,6 +56,30 @@
 - Wait for live video before opening a cloud recording so a startup timeout
   leaves no temporary MP4. Include HLS segments queued during path checks
   and do not restart a detached stream after a reload or shutdown.
+
+### Push delivery and camera settings
+
+- Add [push delivery diagnostics](docs/troubleshooting.md#push-delivery)
+  and seven optional account-level sensors. These read local counters and
+  connection state without polling devices.
+- Request an earlier account refresh after supported Channel-99 camera
+  setting reports. Device status messages are not alarms and no longer
+  reach `ezviz_push_event` through the legacy serial alias.
+- Ignore pushes with conflicting device identifiers before firing events,
+  updating motion or pictures, or requesting a settings refresh.
+
+### Device controls and diagnostics
+
+- Add optional cloud connectivity, network diagnostics on bulbs/plugs and
+  indoor monitors, and read-only contact/siren setting diagnostics. Camera
+  network sensors can appear after a later poll, using their existing
+  enabled-by-default policy. Registered detector and network sensors survive
+  reloads even if their readings are temporarily missing.
+- Add an opt-in Human-activated light switch only for cameras reporting the
+  matching mode and a known channel-1 state. Existing switch routes are unchanged.
+- Add opt-in outlet power-loss recovery for online plugs with explicit
+  ownership, capability 189 and unambiguous channel-1 readback. Enabling
+  recovery can restore power after an outage. The relay control is unchanged.
 
 ## 0.4.2
 
