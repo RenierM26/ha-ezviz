@@ -208,14 +208,7 @@ class EzvizMediaSource(MediaSource):
                 if parsed.channel_key is None
                 else (parsed.serial, parsed.url, parsed.channel_key)
             )
-            reference = next(
-                (
-                    ref
-                    for ref, record in coordinator.image_records.items()
-                    if record == expected
-                ),
-                None,
-            )
+            reference = coordinator.image_reference(expected)
             if (
                 reference is None
                 or coordinator.shutting_down
@@ -261,7 +254,7 @@ class EzvizMediaSource(MediaSource):
                         serial,
                         coordinator.register_image(serial, last_pic),
                     )
-                    if last_pic
+                    if isinstance(last_pic, str) and last_pic
                     else None
                 )
                 children.append(
@@ -272,7 +265,7 @@ class EzvizMediaSource(MediaSource):
                         media_class=MediaClass.CHANNEL,
                         media_content_type=MediaType.PLAYLIST,
                         title=title,
-                        thumbnail=thumb or last_pic,
+                        thumbnail=thumb,
                         can_play=False,
                         can_expand=True,
                     )

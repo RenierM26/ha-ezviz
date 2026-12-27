@@ -55,6 +55,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # URL, explicit push-channel provenance, and download/cache generation.
 type ChannelImageSource = tuple[str, bool, str | int | None]
+type _ImageRecord = tuple[str, str] | tuple[str, str, str]
 type _MotionKey = tuple[str, str, datetime]
 
 _MAX_IMAGE_IDS = 64
@@ -271,9 +272,8 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
             OrderedDict()
         )
         self._image_downloads: dict[tuple[Any, ...], asyncio.Task] = {}
-        self.image_records: OrderedDict[str, tuple[str, str] | tuple[str, str, str]] = (
-            OrderedDict()
-        )
+        self.image_records: OrderedDict[str, _ImageRecord] = OrderedDict()
+        self._image_references: dict[_ImageRecord, str] = {}
         self.channel_images: dict[tuple[str, str], PushedChannelImage] = {}
         self._image_zones: dict[str, tzinfo] = {}
         self._motion_pushes: dict[str, MotionSource] = {}
@@ -384,6 +384,10 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
             devices = self.ezviz_client.get_device(strict=True)
         return all(device["deviceSerial"] not in serials for device in devices)
 
+    def image_reference(self, record: _ImageRecord) -> str | None:
+        """Resolve a registered image without authorizing it or renewing its lifetime."""
+        return self._image_references.get(record)
+
     def register_image(
         self, serial: str, url: str, channel_key: str | None = None
     ) -> str:
@@ -392,14 +396,17 @@ class EzvizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
             raise ValueError("Unknown camera")
         if channel_key is not None:
             resolve_camera_channel(self.data[serial], channel_key)
-        record = (serial, url) if channel_key is None else (serial, url, channel_key)
-        for reference, existing in self.image_records.items():
-            if existing == record:
-                return reference
+        record: _ImageRecord = (
+            (serial, url) if channel_key is None else (serial, url, channel_key)
+        )
+        if (reference := self.image_reference(record)) is not None:
+            return reference
         reference = token_urlsafe(24)
         self.image_records[reference] = record
-        while len(self.image_records) > 1024:
-            self.image_records.popitem(last=False)
+        self._image_references[record] = reference
+        if len(self.image_records) > 1024:
+            _, expired = self.image_records.popitem(last=False)
+            del self._image_references[expired]
         return reference
 
     def local_device(self, serial: str) -> LocalDevice:
