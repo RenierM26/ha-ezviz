@@ -13,7 +13,7 @@ from PIL import Image
 from pyezvizapi.devices.snapshot import CameraState
 import pytest
 
-from custom_components.ezviz_cloud import alarm_images, image
+from custom_components.ezviz_cloud import image
 from custom_components.ezviz_cloud.image import httpx
 from homeassistant.helpers import entity_registry as er
 
@@ -332,8 +332,8 @@ async def test_concurrent_alarm_lenses_share_only_the_record_decode(hass, monkey
 
     monkeypatch.setattr(data, "async_image_download", in_flight)
     download = AsyncMock(side_effect=fetch)
-    decode = MagicMock(wraps=alarm_images.decode_image_records)
-    monkeypatch.setattr(alarm_images, "decode_image_records", decode)
+    decode = MagicMock(wraps=image.decode_alarm_records)
+    monkeypatch.setattr(image, "decode_alarm_records", decode)
     lenses = [
         image.EzvizLastMotion(hass, data, "CAM001", {}, lens_index=i, lens_total=total)
         for i in range(1, total + 1)
@@ -373,8 +373,8 @@ async def test_shared_alarm_decode_lifetime(hass, monkeypatch, change):
         return httpx.Response(200, content=tagged((2, two), (1, one)))
 
     download = AsyncMock(side_effect=fetch)
-    decode = MagicMock(wraps=alarm_images.decode_image_records)
-    monkeypatch.setattr(alarm_images, "decode_image_records", decode)
+    decode = MagicMock(wraps=image.decode_alarm_records)
+    monkeypatch.setattr(image, "decode_alarm_records", decode)
     viewers = []
     for i in (1, 2):
         lens = image.EzvizLastMotion(hass, data, "CAM001", {}, lens_index=i, lens_total=2)

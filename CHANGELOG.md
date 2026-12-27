@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Use the SDK to select alarm pictures for each lens and interpret camera
+  timestamps. Last Motion still shares one download and decode across
+  viewers. No changes to entity IDs, settings or stored credentials.
 - Speed up alarm history lookups and avoid decoding the same alarm
   repeatedly when several Last Motion lenses load it at once. A change of
   URL, channel or layout keeps the pictures separate even when two pushes
@@ -49,7 +52,7 @@
   setting reports. Device status messages are not alarms and no longer
   reach `ezviz_push_event` through the legacy serial alias.
 
-- **Breaking:** Require Home Assistant 2026.12.3 and pyEzvizApi 3.0.0 or
+- **Breaking:** Require Home Assistant 2026.12.3 and pyEzvizApi 3.1.0 or
   newer. Upgrade Home Assistant first or stay on EZVIZ 0.4.2. Stacked JPEG
   splitting now needs native TurboJPEG (see [setup](docs/setup.md)).
 - Ignore pushes with conflicting device identifiers before firing events,

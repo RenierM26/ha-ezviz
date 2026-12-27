@@ -479,7 +479,7 @@ def _project_snapshot(
     # Only image matching may use fixed offsets. Intercom event timestamps
     # still require an authoritative IANA zone for naive local times.
     zones = event_zones(inventory)
-    image_zones = image_timezones(cameras, zones)
+    image_zones = image_timezones(cameras)
     return inventory, cameras, zones, image_zones, switch_states
 
 

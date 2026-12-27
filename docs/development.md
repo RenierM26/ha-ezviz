@@ -1,7 +1,7 @@
 # Development and checks
 
 The standard development and CI profiles use the published
-[`pyezvizapi` 3.0.0 wheel](https://pypi.org/project/pyezvizapi/3.0.0/), pinned in
+[`pyezvizapi` 3.1.0 wheel](https://pypi.org/project/pyezvizapi/3.1.0/), pinned in
 [`requirements/sdk.txt`](../requirements/sdk.txt). See
 [multi-lens qualification](multi-lens.md#qualification-limits).
 

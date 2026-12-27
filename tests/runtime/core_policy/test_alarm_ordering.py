@@ -9,14 +9,7 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from custom_components.ezviz_cloud import (
-    alarm_images,
-    camera,
-    event,
-    image,
-    mqtt,
-    sensor,
-)
+from custom_components.ezviz_cloud import camera, event, image, mqtt, sensor
 from custom_components.ezviz_cloud.const import DOMAIN
 from custom_components.ezviz_cloud.coordinator import EzvizDataUpdateCoordinator
 from custom_components.ezviz_cloud.image import httpx
@@ -1233,15 +1226,13 @@ async def test_last_motion_decode_is_bound_to_the_pushed_picture(
         coordinator.merge_mqtt_update("CAM001", {"ext": ext})
 
     decoding, release = asyncio.Event(), Event()
-    decode = alarm_images.decode_image_records
+    decode = image.decode_alarm_records
 
-    def pause_sibling(
-        content: bytes, password: str | None, *, preserve_zero_channel: bool
-    ) -> tuple[ImageRecord, ...]:
+    def pause_sibling(content: bytes, password: str | None) -> tuple[ImageRecord, ...]:
         if content == sibling:
             hass.loop.call_soon_threadsafe(decoding.set)
             assert release.wait(5)
-        return decode(content, password, preserve_zero_channel=preserve_zero_channel)
+        return decode(content, password)
 
     share = coordinator.async_image_download
 
@@ -1253,7 +1244,7 @@ async def test_last_motion_decode_is_bound_to_the_pushed_picture(
         hass.loop.call_soon(release.set)
         return await share(key, operation)
 
-    monkeypatch.setattr(alarm_images, "decode_image_records", pause_sibling)
+    monkeypatch.setattr(image, "decode_alarm_records", pause_sibling)
     push(2)
     # Restoring channel 2 invalidates only its entity's channel selection.
     row["resourceInfos"] = channels

@@ -30,7 +30,7 @@ Outlet power-loss recovery is an optional configuration switch. Enabling it
 can re-energize the outlet after an outage if the relay was previously on.
 It requires an online plug advertising capability 189, explicit ownership
 metadata, and an unambiguous switch 600 observation on channel 1. Sharing and
-channel state are checked again before writing. The published SDK 3.0.0
+channel state are checked again before writing. The published SDK 3.1.0
 preserves the plug's resource rows. Every row must name the same plug and
 report `shareType` as integer `0` or `1`, or exactly `"0"` or `"1"`. Missing,
 malformed or shared ownership blocks recovery even if the relay state is
@@ -105,8 +105,8 @@ write routes and payloads are unchanged.
 
 The Android 7.4.1.0421 and 7.6.1 light settings select switch 41 in mode 3,
 and the write goes to channel 1. See the SDK's
-[device switch reference](https://github.com/RenierM26/pyEzvizApi/blob/v3.0.0/docs/device-switches.md)
-and [detector field reference](https://github.com/RenierM26/pyEzvizApi/blob/v3.0.0/docs/detectors.md).
+[device switch reference](https://github.com/RenierM26/pyEzvizApi/blob/v3.1.0/docs/device-switches.md)
+and [detector field reference](https://github.com/RenierM26/pyEzvizApi/blob/v3.1.0/docs/detectors.md).
 The HA tests exercise real SDK poll rendering and Home Assistant registration
 with synthetic devices. They check late discovery, loss of data, conflict and
 sharing gates, queued writes, the exact SDK request and the absence of optimistic

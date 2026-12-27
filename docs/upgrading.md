@@ -12,7 +12,7 @@ before installing. A PR merge does not publish a HACS update.
    hidden private storage, integration files and config-entry options. Treat it
    as private; a component source ZIP alone does not contain credentials/state.
 3. For the next release, upgrade to **HA 2026.12.3** or later first. This branch
-   requires **pyEzvizApi 3.0.0+**; let Home Assistant manage the dependency.
+   requires **pyEzvizApi 3.1.0+**; let Home Assistant manage the dependency.
    If you cannot upgrade HA, stay on 0.4.2. Do not enable built-in EZVIZ alongside
    this integration. Check [stacked JPEG requirements](setup.md#before-installation).
 4. Upgrade through your chosen installation method and follow its restart prompt.

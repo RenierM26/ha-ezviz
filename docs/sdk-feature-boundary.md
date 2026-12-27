@@ -1,8 +1,8 @@
 # SDK feature boundary migration
 
 The [manifest](../custom_components/ezviz_cloud/manifest.json) currently requires
-`pyezvizapi>=3.0.0`, and CI and local check profiles use the exact published version
-in [`requirements/sdk.txt`](../requirements/sdk.txt) (`pyezvizapi==3.0.0`).
+`pyezvizapi>=3.1.0`, and CI and local check profiles use the exact published version
+in [`requirements/sdk.txt`](../requirements/sdk.txt) (`pyezvizapi==3.1.0`).
 See [Development and checks](development.md) for the current setup. No editable
 checkout, source override or direct-Git dependency is required.
 
@@ -13,7 +13,7 @@ extraction [SDK #438](https://github.com/RenierM26/pyEzvizApi/pull/438) and the 
 refactor [SDK #439](https://github.com/RenierM26/pyEzvizApi/pull/439), plus
 length-delimited image framing [#441](https://github.com/RenierM26/pyEzvizApi/pull/441)
 and app image variants [#442](https://github.com/RenierM26/pyEzvizApi/pull/442).
-SDK 3.0.0 uses TurboJPEG instead of Pillow for stacked JPEGs. HA 2026.12.3's
+Since 3.0.0 the SDK uses TurboJPEG instead of Pillow for stacked JPEGs. HA 2026.12.3's
 camera integration already supplies PyTurboJPEG 1.8.3. Native `libturbojpeg`
 is needed for splitting, not for plain or tagged image selection. HA still
 uses Pillow to validate the camera preview cache.
@@ -27,12 +27,18 @@ The SDK owns:
 - `SupportExtView` matching and vendor feature/network/storage readers.
 - Linked-tracking nested payloads and commands; encoded intelligent-app readers.
 - JPEG marker scanning, embedded-thumbnail handling, decryption and stacked-lens splitting.
+- In 3.1.0, `AlarmPicture` and `decode_alarm_records` keep the source channel
+  separate from the requested lens, including channel zero and untagged images.
+- `parse_camera_timezone` and `parse_alarm_timestamp` distinguish explicit
+  camera clocks from unknown zones without assuming the HA host timezone.
 
 HA imports the canonical SDK modules. Its `utility` module retains description-
 gate orchestration and compatibility re-exports, not duplicate vendor parsing.
 HA still owns entity descriptions/IDs, executor and shutdown ownership, refresh,
 credentials, image fetching/caching, config flows, translations, migrations and
-media presentation. The 2.4.0 migration made no entity-registry changes.
+media presentation. HA decides when polls supersede pushes, rejects replays
+and invalidates shared downloads and caches. The 3.1.0 migration does not
+change intercom time handling or entity IDs.
 
 ## Fixes inherited with SDK 2.4.0
 
@@ -69,7 +75,7 @@ the manifest and profile before running tests.
 
 Core's optional built-in EZVIZ integration uses `pyezvizapi==2.6.0` in
 HA 2026.12.3 (older validators use `==1.0.5.0`). `tools/check_hassfest.py`
-permits only the exact custom-only `pyezvizapi>=3.0.0` conflict with those
+permits only the exact custom-only `pyezvizapi>=3.1.0` conflict with those
 pins, with a visible warning. Other packages,
 changed versions, additional errors and Core integrations remain fatal; negative
 controls cover the old 2.2.0 and 2.3.0 requirements too. This is **not** stock hassfest

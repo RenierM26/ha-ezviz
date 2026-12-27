@@ -1,2 +1,2 @@
 # Matches the release minimum until a newer published SDK is under review.
-pyezvizapi==3.0.0
+pyezvizapi==3.1.0

@@ -10,6 +10,7 @@ from typing import Any, override
 import httpx2 as httpx
 from PIL import Image as PilImage
 from propcache.api import cached_property
+from pyezvizapi import ImageRecord
 from pyezvizapi.constants import HIK_ENCRYPTION_HEADER
 from pyezvizapi.devices.channels import (
     CameraChannel,
@@ -19,6 +20,8 @@ from pyezvizapi.devices.channels import (
     resolve_camera_channel,
 )
 from pyezvizapi.devices.images import (
+    AlarmPicture,
+    decode_alarm_records,
     process_channel_images,
     process_image_bytes as _process_image_bytes,
 )
@@ -38,7 +41,6 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.util import dt as dt_util
 
-from .alarm_images import AlarmPicture, AlarmRecords, decode_alarm_records
 from .channels import (
     async_add_channel_entities,
     capture_signal,
@@ -274,7 +276,7 @@ class EzvizLastMotion(EzvizEntity, ImageEntity):
 
     async def _async_fetch_alarm_records(
         self, url: str, password: str | None
-    ) -> AlarmRecords | None:
+    ) -> tuple[ImageRecord, ...] | None:
         """Share only the in-flight download and decode, not the selected image."""
         if (response := await self._fetch_url(url)) is None:
             return None
