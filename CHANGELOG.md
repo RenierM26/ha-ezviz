@@ -2,13 +2,16 @@
 
 ## Unreleased
 
-## 0.5.0rc1
+## 0.5.0
 
-**Release candidate for testing.** The stable release is 0.4.2. Back up Home
-Assistant, including private storage and configuration, before upgrading.
-Do not run this custom integration alongside built-in EZVIZ: they require
-conflicting SDK versions. A rollback may require the matching pre-upgrade
-backup, not just the old integration files.
+This release improves multi-lens alarm images, push diagnostics and recording.
+**Back up Home Assistant before upgrading**, including configuration and
+private storage. Do not run this custom integration alongside built-in EZVIZ:
+they require conflicting SDK versions.
+
+If you need to go back, reinstall [0.4.2](https://github.com/RenierM26/ha-ezviz/releases/tag/0.4.2)
+and restart Home Assistant. Reinstalling the old code does not restore saved
+settings. Keep your matching pre-upgrade backup for [recovery](docs/upgrading.md#recovery-and-rollback).
 
 ### Before upgrading
 

@@ -10,11 +10,10 @@ It is separate from Home Assistant's built-in **EZVIZ** integration.
 
 ## Release status
 
-**0.4.2** is the latest stable release. The table below applies to the
-**0.5.0rc1 release candidate**. Stay on [0.4.2](CHANGELOG.md#042) if you
-cannot upgrade Home Assistant to 2026.12.3.
+**0.5.0** requires Home Assistant **2026.12.3 or later**. If you cannot
+upgrade Home Assistant, stay on [0.4.2](https://github.com/RenierM26/ha-ezviz/releases/tag/0.4.2).
 
-Before testing the candidate, read the [0.5.0rc1 changes](CHANGELOG.md#050rc1)
+Before updating, read the [0.5.0 changes](CHANGELOG.md#050)
 and [upgrade and rollback guide](docs/upgrading.md). Check automations that
 use notification switches or Wi-Fi sensors, especially on shared cameras.
 Check [GitHub Releases](https://github.com/RenierM26/ha-ezviz/releases) for
