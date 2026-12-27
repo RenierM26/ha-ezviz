@@ -1,12 +1,13 @@
 """Native camera options for selecting per-lens RTSP paths."""
 
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import probatio
 from pyezvizapi.devices.channels import CameraChannel, validate_channel_rtsp_path
 from pyezvizapi.exceptions import PyEzvizError
 
-from homeassistant.config_entries import ConfigFlowResult
+from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
 from homeassistant.helpers import selector
 
 from .channels import (
@@ -19,7 +20,7 @@ from .const import CONF_RTSP_STREAM_PATH, DEFAULT_RTSP_STREAM_PATH
 from .credentials import CameraOptionsConflict, build_camera_options, camera_options
 
 if TYPE_CHECKING:
-    from .options_flow import EzvizOptionsFlowHandler
+    from .runtime import EzvizConfigEntry
 
 _LABELS = {
     "substream": "Substream (default)",
@@ -29,10 +30,16 @@ _LABELS = {
 }
 
 
-def _reported_lenses(
-    flow: EzvizOptionsFlowHandler, serial: str
-) -> tuple[CameraChannel, ...]:
-    channels = reported_lens_channels(flow.coordinator, flow.config_entry, serial)
+@dataclass(slots=True)
+class LensStreamOptions:
+    """Keep the original settings and pending choices together for one flow."""
+
+    baseline: dict[str, Any] = field(default_factory=dict)
+    modes: dict[str, str] = field(default_factory=dict)
+
+
+def _reported_lenses(entry: EzvizConfigEntry, serial: str) -> tuple[CameraChannel, ...]:
+    channels = reported_lens_channels(entry.runtime_data.coordinator, entry, serial)
     return tuple(channel for channel in channels if is_additional_camera_lens(channel))
 
 
@@ -68,25 +75,29 @@ def _saved_path(
 
 
 async def async_select_stream(
-    flow: EzvizOptionsFlowHandler, serial: str, user_input: dict[str, Any] | None
+    flow: OptionsFlow,
+    state: LensStreamOptions,
+    serial: str,
+    user_input: dict[str, Any] | None,
 ) -> ConfigFlowResult:
     """Choose stream quality for each currently reported lens on this camera."""
-    runtime = getattr(flow.config_entry, "runtime_data", None)
+    entry: EzvizConfigEntry = flow.config_entry
+    runtime = getattr(entry, "runtime_data", None)
     if runtime is None or runtime.coordinator.shutting_down:
         return flow.async_abort(reason="integration_unavailable")
-    if serial not in flow.coordinator.data:
+    if serial not in runtime.coordinator.data:
         return flow.async_abort(reason="no_cameras")
-    channels = _reported_lenses(flow, serial)
+    channels = _reported_lenses(entry, serial)
     if user_input is None:
-        flow.lens_baseline = camera_options(flow.config_entry, serial)
-        flow.lens_modes = {}
-    data = flow.coordinator.data[serial]
+        state.baseline = camera_options(entry, serial)
+        state.modes = {}
+    data = runtime.coordinator.data[serial]
     fields = {}
     modes = {}
     errors = {}
     for key, (option, presets) in _stream_fields(data, channels).items():
         allowed = (*presets, "custom", "stills")
-        path = _saved_path(flow.lens_baseline, option, presets)
+        path = _saved_path(state.baseline, option, presets)
         default = next(
             (mode for mode, value in presets.items() if value == path),
             "custom" if path is not None and (path or key == "lens_1") else "stills",
@@ -107,9 +118,9 @@ async def async_select_stream(
             else:
                 errors[key] = "invalid_channel"
     if user_input is not None and not errors:
-        flow.lens_modes = modes
-        return await flow.async_step_lens_stream_edit(
-            None if "custom" in modes.values() else {}
+        state.modes = modes
+        return await async_edit_stream(
+            flow, state, serial, None if "custom" in modes.values() else {}
         )
     return flow.async_show_form(
         step_id="lens_streams", data_schema=probatio.Schema(fields), errors=errors
@@ -117,28 +128,32 @@ async def async_select_stream(
 
 
 async def async_edit_stream(
-    flow: EzvizOptionsFlowHandler, serial: str, user_input: dict[str, Any] | None
+    flow: OptionsFlow,
+    state: LensStreamOptions,
+    serial: str,
+    user_input: dict[str, Any] | None,
 ) -> ConfigFlowResult:
     """Show fields only for custom paths, and save all lens choices together."""
-    runtime = getattr(flow.config_entry, "runtime_data", None)
+    entry: EzvizConfigEntry = flow.config_entry
+    runtime = getattr(entry, "runtime_data", None)
     if runtime is None or runtime.coordinator.shutting_down:
         return flow.async_abort(reason="integration_unavailable")
-    channels = _reported_lenses(flow, serial)
-    if serial not in flow.coordinator.data:
+    channels = _reported_lenses(entry, serial)
+    if serial not in runtime.coordinator.data:
         return flow.async_abort(reason="no_cameras")
-    data = flow.coordinator.data[serial]
+    data = runtime.coordinator.data[serial]
     streams = _stream_fields(data, channels)
-    if {option for option, _ in streams.values()} != flow.lens_modes.keys():
+    if {option for option, _ in streams.values()} != state.modes.keys():
         return flow.async_abort(reason="no_camera_channels")
-    paths = dict(flow.lens_baseline.get(CONF_LENS_RTSP_PATHS, {}))
+    paths = dict(state.baseline.get(CONF_LENS_RTSP_PATHS, {}))
     patch: dict[str, Any] = {}
     if channels:
         patch[CONF_LENS_RTSP_PATHS] = paths
     fields = {}
     errors = {}
     for key, (option, presets) in streams.items():
-        mode = flow.lens_modes[option]
-        saved = _saved_path(flow.lens_baseline, option, presets)
+        mode = state.modes[option]
+        saved = _saved_path(state.baseline, option, presets)
         if mode == "custom":
             fields[probatio.Required(key, default=saved or "")] = str
             if user_input is None:
@@ -167,13 +182,13 @@ async def async_edit_stream(
     if user_input is not None and not errors:
         try:
             options = build_camera_options(
-                flow.config_entry,
+                entry,
                 serial,
                 patch,
-                expected=flow.lens_baseline,
+                expected=state.baseline,
             )
         except CameraOptionsConflict:
-            result = await flow.async_step_lens_streams()
+            result = await async_select_stream(flow, state, serial, None)
             result["errors"] = {"base": "options_changed"}
             return result
         return flow.async_create_entry(title="", data=options)

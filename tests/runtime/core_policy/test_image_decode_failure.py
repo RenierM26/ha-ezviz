@@ -158,22 +158,18 @@ async def test_http_failures_do_not_log_private_urls(
     url = "https://images.example.invalid/PRIVATE_PATH?signature=PRIVATE_SIGNATURE"
     entity._attr_image_url = url
     request = httpx.Request("GET", url)
-    error: httpx.HTTPError
-    if failure == "timeout":
-        error = httpx.ReadTimeout("PRIVATE_EXCEPTION", request=request)
-    elif failure == "request":
-        error = httpx.ConnectError("PRIVATE_EXCEPTION", request=request)
-    else:
-        response = httpx.Response(403, request=request)
-        error = httpx.HTTPStatusError(
-            "PRIVATE_EXCEPTION " + url, request=request, response=response
-        )
     try:
         with patch.object(entity._client, "get", new_callable=AsyncMock) as get:
-            if failure == "status":
-                get.return_value = response
+            if failure == "timeout":
+                get.side_effect = httpx.ReadTimeout(
+                    "PRIVATE_EXCEPTION", request=request
+                )
+            elif failure == "request":
+                get.side_effect = httpx.ConnectError(
+                    "PRIVATE_EXCEPTION", request=request
+                )
             else:
-                get.side_effect = error
+                get.return_value = httpx.Response(403, request=request)
             assert await entity.async_image() is None
             assert entity._cached_image is None
             get.assert_awaited_once_with(

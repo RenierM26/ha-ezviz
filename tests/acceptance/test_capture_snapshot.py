@@ -176,7 +176,9 @@ async def test_clear_jpeg_is_unchanged_even_when_camera_has_an_encryption_key(ha
     )
     result = await snapshot._async_load_image_from_url("https://images.example.invalid/clear")
     assert result.content == jpeg
-    assert PILImage.open(BytesIO(result.content)).size == (16, 16)
+    with PILImage.open(BytesIO(result.content)) as decoded:
+        decoded.load()
+        assert decoded.size == (16, 16)
 
 
 @pytest.mark.parametrize(

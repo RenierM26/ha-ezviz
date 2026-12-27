@@ -18,7 +18,7 @@ from .const import CONF_ENC_KEY, DEFAULT_CAMERA_USERNAME, DEFAULT_FETCH_MY_KEY
 from .credentials import camera_options
 
 if TYPE_CHECKING:
-    from .coordinator import EzvizDataUpdateCoordinator
+    from .account import AccountCoordinator
 
 CONF_LOCAL_CONTROL_AUTH = "local_control_auth"
 LOCAL_TIMEOUT = 5.0
@@ -103,7 +103,7 @@ class LocalDeviceConfig:
 class LocalDevice:
     """Shared per-camera executor for RTSP and future local device functions."""
 
-    def __init__(self, account: EzvizDataUpdateCoordinator, serial: str) -> None:
+    def __init__(self, account: AccountCoordinator, serial: str) -> None:
         """Keep a lock and owner, not a long-lived credential or network session."""
         self.account = account
         self.serial = serial

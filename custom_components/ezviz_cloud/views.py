@@ -167,6 +167,7 @@ class ImageProxyView(HomeAssistantView):
             "Accept": "*/*",
         }
 
+        body: bytes | None = None
         try:
             # One deadline covers all hops and the final response body. Each
             # connection still uses our public-only resolver and minimal headers.
@@ -188,16 +189,10 @@ class ImageProxyView(HomeAssistantView):
                             resp.status not in _IMAGE_REDIRECT_STATUSES
                             or hop == _MAX_IMAGE_REDIRECTS
                         ):
-                            return web.Response(
-                                text="Unable to fetch image",
-                                status=HTTPStatus.BAD_GATEWAY,
-                            )
+                            break
                         location = resp.headers.get("Location")
                         if not location or any(ord(char) <= 32 for char in location):
-                            return web.Response(
-                                text="Unable to fetch image",
-                                status=HTTPStatus.BAD_GATEWAY,
-                            )
+                            break
                         try:
                             raw_url = (
                                 ""
@@ -208,16 +203,18 @@ class ImageProxyView(HomeAssistantView):
                         except ValueError:
                             raw_url = ""
                         if not _public_image_url(raw_url):
-                            return web.Response(
-                                text="Unable to fetch image",
-                                status=HTTPStatus.BAD_GATEWAY,
-                            )
+                            break
                     finally:
                         resp.release()
         except (ClientError, TimeoutError, ValueError) as err:
             _LOGGER.debug("Error fetching EZVIZ image (%s)", type(err).__name__)
             return web.Response(
                 text="Unable to fetch image", status=HTTPStatus.BAD_REQUEST
+            )
+
+        if body is None:
+            return web.Response(
+                text="Unable to fetch image", status=HTTPStatus.BAD_GATEWAY
             )
 
         try:

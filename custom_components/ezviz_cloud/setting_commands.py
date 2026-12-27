@@ -23,8 +23,12 @@ from pyezvizapi.devices.features import (
 from .setting_writes import SettingCommand
 
 if TYPE_CHECKING:
-    from .number import EzvizNumber
-    from .select import EzvizSelect
+    from pyezvizapi.client import EzvizClient
+
+    from .entity import EzvizEntity
+
+
+type SettingSetter[T] = Callable[[EzvizClient, str, T, dict[str, Any]], Any]
 
 NIGHT_MODE_KEYS = {
     "night_vision_model",
@@ -85,7 +89,9 @@ def _config_projections(
     )
 
 
-def prepare_select(entity: EzvizSelect, value: int) -> SettingCommand:
+def prepare_select(
+    entity: EzvizEntity, value: int, setter: SettingSetter[int]
+) -> SettingCommand:
     """Read accepted siblings only once the account write lock is acquired."""
     desc = entity.entity_description
     data = entity.coordinator.settings.command_data(entity.serial, entity.data)
@@ -120,13 +126,13 @@ def prepare_select(entity: EzvizSelect, value: int) -> SettingCommand:
             ),
         )
     return SettingCommand(
-        desc.set_current_option,
+        setter,
         (client, serial, value, data),
     )
 
 
 def _number_projections(
-    entity: EzvizNumber, value: float, data: dict[str, Any]
+    entity: EzvizEntity, value: float, data: dict[str, Any]
 ) -> tuple[tuple[str, Callable[[dict[str, Any]], None]], ...]:
     desc = entity.entity_description
     if desc.key in ("night_vision_luminance", "night_vision_duration"):
@@ -159,11 +165,13 @@ def _number_projections(
     return ()
 
 
-def prepare_number(entity: EzvizNumber, value: float) -> SettingCommand:
+def prepare_number(
+    entity: EzvizEntity, value: float, setter: SettingSetter[float]
+) -> SettingCommand:
     """Keep SDK validation and retain only compound sibling command context."""
     data = entity.coordinator.settings.command_data(entity.serial, entity.data)
     return SettingCommand(
-        entity.entity_description.set_value,
+        setter,
         (entity.coordinator.ezviz_client, entity.serial, value, data),
         lambda: _number_projections(entity, value, data),
     )

@@ -234,9 +234,7 @@ async def test_poll_timeout_has_safe_detail_and_no_reauth(hass: HomeAssistant) -
     _, api, coordinator, *_ = entities(hass)
     api.poll_devices = MagicMock(side_effect=http_failure(504))
     with pytest.raises(UpdateFailed, match="Poll devices failed:.*HTTP 504"):
-        await (
-            coordinator.async_refresh()
-        ) if False else await coordinator._async_update_data()
+        await coordinator._async_update_data()
     await coordinator.async_close()
 
 

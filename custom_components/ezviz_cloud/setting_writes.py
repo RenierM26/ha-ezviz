@@ -11,7 +11,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later
 
 if TYPE_CHECKING:
-    from .coordinator import EzvizDataUpdateCoordinator
+    from .account import AccountCoordinator
 
 REFRESH_DELAY = 2.0
 # Command construction only: never presented as device state or confirmation.
@@ -32,7 +32,7 @@ class SettingCommand:
 class SettingWrites:
     """Own writes and a single refresh timer within one config entry."""
 
-    def __init__(self, coordinator: EzvizDataUpdateCoordinator) -> None:
+    def __init__(self, coordinator: AccountCoordinator) -> None:
         """Initialize without creating background work."""
         self.coordinator = coordinator
         self._context: dict[

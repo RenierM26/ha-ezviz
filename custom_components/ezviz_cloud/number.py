@@ -3,7 +3,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
-import logging
 from typing import Any, override
 
 from pyezvizapi import EzvizClient
@@ -42,12 +41,11 @@ from .errors import request_error
 from .intercom import prepare_chime
 from .inventory import async_add_inventory_entities
 from .runtime import EzvizConfigEntry
-from .setting_commands import prepare_number
+from .setting_commands import SettingSetter, prepare_number
 from .utility import passes_description_gates
 
 SCAN_INTERVAL = timedelta(seconds=3600)
 PARALLEL_UPDATES = 0
-_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -58,7 +56,7 @@ class EzvizNumberEntityDescription(NumberEntityDescription):
     supported_ext_value: list[str] | None = None
     required_device_categories: tuple[str, ...] | None = None
     get_value: Callable[[dict[str, Any]], float | None]
-    set_value: Callable[[EzvizClient, str, float, dict[str, Any]], Any]
+    set_value: SettingSetter[float]
     is_supported_fn: Callable[[dict[str, Any]], bool] | None = None
     get_max_value: Callable[[dict[str, Any]], float] | None = None
 
@@ -337,7 +335,9 @@ class EzvizNumber(EzvizEntity, NumberEntity):
         """Send a new value to the device and refresh coordinator state."""
         try:
             await self.async_write_setting(
-                prepare=lambda: prepare_number(self, value),
+                prepare=lambda: prepare_number(
+                    self, value, self.entity_description.set_value
+                ),
             )
         except (HTTPError, PyEzvizError, OSError, TimeoutError) as err:
             raise request_error("Set numeric value", err) from err

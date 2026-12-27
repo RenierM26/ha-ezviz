@@ -31,7 +31,7 @@ from .camera_flow import (
     async_resolve_camera_credentials,
     async_validate_local_controls,
 )
-from .channel_flow import async_edit_stream, async_select_stream
+from .channel_flow import LensStreamOptions, async_edit_stream, async_select_stream
 from .const import (
     ATTR_SERIAL,
     CLOUD_STREAM_INDEXES,
@@ -75,8 +75,7 @@ class EzvizOptionsFlowHandler(OptionsFlowWithReload):
         """Initialize options flow."""
         self._cam_serial: str
         self._camera_baseline: dict[str, Any] = {}
-        self.lens_baseline: dict[str, Any] = {}
-        self.lens_modes: dict[str, str] = {}
+        self._lens_streams = LensStreamOptions()
         self._rtsp_pending: tuple[RuntimeCleanup, dict[str, Any]] | None = None
         self._pending: dict | None = None  # hold values between edit -> 2FA
         self._prefill: dict | None = (
@@ -150,13 +149,17 @@ class EzvizOptionsFlowHandler(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Configure independent streams only for reported camera lenses."""
-        return await async_select_stream(self, self._cam_serial, user_input)
+        return await async_select_stream(
+            self, self._lens_streams, self._cam_serial, user_input
+        )
 
     async def async_step_lens_stream_edit(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Save stream choices without changing shared credentials."""
-        return await async_edit_stream(self, self._cam_serial, user_input)
+        return await async_edit_stream(
+            self, self._lens_streams, self._cam_serial, user_input
+        )
 
     @property
     def coordinator(self) -> EzvizDataUpdateCoordinator:

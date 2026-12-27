@@ -17,7 +17,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .availability import device_available
 from .const import DOMAIN, MANUFACTURER
-from .coordinator import EzvizDataUpdateCoordinator
+from .coordinator import EzvizDataUpdateCoordinator, LocalRtspCoordinator
 from .setting_writes import SettingCommand
 
 _MAC_REGEX = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
@@ -127,6 +127,20 @@ class EzvizEntity(
     def available(self) -> bool:
         """Return True if entity is available."""
         return device_available(self.coordinator, self._serial)
+
+
+class EzvizRtspEntity(EzvizEntityIdMixin, CoordinatorEntity[LocalRtspCoordinator]):
+    """Attach local RTSP observations to the cloud camera's device."""
+
+    _attr_has_entity_name = True
+
+    def __init__(self, coordinator: LocalRtspCoordinator) -> None:
+        """Attach to the existing camera device, independently of cloud health."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.serial}_local_rtsp"
+        self._attr_device_info = _build_device_info(
+            coordinator.account.device_data(coordinator.serial), coordinator.serial
+        )
 
 
 class EzvizBaseEntity(EzvizEntityIdMixin, Entity):

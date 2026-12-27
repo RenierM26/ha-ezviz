@@ -1,7 +1,15 @@
 """Bridge one EZVIZ cloud playback session to Home Assistant's HLS worker."""
 
-import asyncio
-from asyncio import sleep
+from asyncio import (
+    CancelledError,
+    Future,
+    Task,
+    current_task,
+    shield,
+    sleep,
+    timeout,
+    wait,
+)
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
@@ -85,9 +93,9 @@ class CloudStreamRelay:
         self._secret = token_urlsafe(32)
         self._runner: web.AppRunner | None = None
         self._url: str | None = None
-        self._handler: asyncio.Task | None = None
+        self._handler: Task | None = None
         self._active_route: CloudStreamRoute | None = None
-        self._cleanup: asyncio.Task | None = None
+        self._cleanup: Task | None = None
         self._failed_cleanup = False
 
     async def async_start(self) -> str:
@@ -101,7 +109,7 @@ class CloudStreamRelay:
             await runner.setup()
             try:
                 await web.TCPSite(runner, _HOST, 0).start()
-            except OSError, asyncio.CancelledError:
+            except OSError, CancelledError:
                 await runner.cleanup()
                 raise
             self._runner = runner
@@ -125,7 +133,7 @@ class CloudStreamRelay:
             await self._runner.cleanup()
             self._runner = None
         if self._cleanup is not None:
-            await asyncio.wait((self._cleanup,), timeout=_CLEANUP_WAIT)
+            await wait((self._cleanup,), timeout=_CLEANUP_WAIT)
 
     def _open(self, route: CloudStreamRoute) -> tuple[EzvizClient, LiveMpegtsStream]:
         """Use a playback-only snapshot; only the account owner may rotate tokens."""
@@ -170,7 +178,7 @@ class CloudStreamRelay:
             raise web.HTTPConflict
 
         self._owners.add(owner)
-        self._handler = asyncio.current_task()
+        self._handler = current_task()
         self._active_route = route
         opening = self._hass.async_add_executor_job(self._open, route)
         response = web.StreamResponse(headers={"Content-Type": "video/mp2t"})
@@ -180,13 +188,13 @@ class CloudStreamRelay:
             max_workers=1, thread_name_prefix="ezviz-read"
         )
         try:
-            _, reader = await asyncio.shield(opening)
+            _, reader = await shield(opening)
             while True:
-                async with asyncio.timeout(_READ_TIMEOUT):
+                async with timeout(_READ_TIMEOUT):
                     reading = self._hass.loop.run_in_executor(
                         read_executor, reader.read
                     )
-                    chunk = await asyncio.shield(reading)
+                    chunk = await shield(reading)
                 if not chunk:
                     break
                 if not response.prepared:
@@ -202,7 +210,7 @@ class CloudStreamRelay:
             )
             self._handler = None
             self._active_route = None
-            await asyncio.wait((self._cleanup,), timeout=_CLEANUP_WAIT)
+            await wait((self._cleanup,), timeout=_CLEANUP_WAIT)
 
         if not response.prepared:
             raise web.HTTPBadGateway
@@ -210,14 +218,14 @@ class CloudStreamRelay:
 
     async def _async_finish(
         self,
-        opening: asyncio.Future[tuple[EzvizClient, LiveMpegtsStream]],
-        reading: asyncio.Future[bytes] | None,
+        opening: Future[tuple[EzvizClient, LiveMpegtsStream]],
+        reading: Future[bytes] | None,
         read_executor: ThreadPoolExecutor,
         owner: tuple[str, int],
     ) -> None:
         """Finish any abandoned open/read before releasing the playback slot."""
         try:
-            client, reader = await asyncio.shield(opening)
+            client, reader = await shield(opening)
         except PyEzvizError, OSError, ValueError:
             return
         else:
@@ -231,7 +239,7 @@ class CloudStreamRelay:
             finally:
                 if reading is not None:
                     with suppress(PyEzvizError, OSError, ValueError):
-                        await asyncio.shield(reading)
+                        await shield(reading)
                 await self._hass.async_add_executor_job(client.close_session)
         finally:
             read_executor.shutdown(wait=False)
