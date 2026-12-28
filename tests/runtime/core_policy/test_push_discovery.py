@@ -307,7 +307,8 @@ async def test_discovery_timers_and_bounds(monkeypatch: pytest.MonkeyPatch) -> N
         return handle
 
     monkeypatch.setattr(loop, "call_later", track)
-    assert discovery.start(1, private=True)
+    started = discovery.start(1, private=True)
+    assert started
 
     def record(key: str, value: object) -> None:
         obs = discovery.observe(_report(key=key, value=value))
@@ -324,7 +325,8 @@ async def test_discovery_timers_and_bounds(monkeypatch: pytest.MonkeyPatch) -> N
     assert len(discovery.private_samples()["samples"]) == 256
     # Two 16 KiB examples per signature must leave exactly 32 complete groups.
     discovery.clear()
-    assert discovery.start(1, private=True)
+    started = discovery.start(1, private=True)
+    assert started
     for i in range(256):
         key = f"unknown_{i}"
         overhead = len(json.dumps(_report(key=key, value=""), separators=(",", ":")))
@@ -346,7 +348,8 @@ async def test_discovery_timers_and_bounds(monkeypatch: pytest.MonkeyPatch) -> N
         )
         == 1048576
     )
-    assert timers.pop(0)[2].cancelled()
+    initial_timer = timers.pop(0)[2]
+    assert initial_timer.cancelled()
     assert timers[0][0] == 60
     timers[0][1]()
     assert timers[0][2].cancelled() and timers[1][0] == 86400
@@ -354,7 +357,8 @@ async def test_discovery_timers_and_bounds(monkeypatch: pytest.MonkeyPatch) -> N
     timers[1][1]()
     assert timers[1][2].cancelled() and discovery.snapshot({}) is None
     assert not discovery.private_samples()["samples"]
-    assert discovery.start(1, private=True)
+    started = discovery.start(1, private=True)
+    assert started
     record("huge", "x" * 17000)
     snap = discovery.snapshot({})
     assert snap is not None and snap["counts"]["sample_skipped"] == 1
