@@ -45,6 +45,25 @@ not contact EZVIZ or change the camera poll interval.
   not the camera's alarm time. It includes repeats, but not device status
   messages or conflicting device IDs. It stays `unknown` until the first
   such event. Downloads give only its age in seconds, when known.
+- **Device status reports** use the separate [`ezviz_device_status_event`](architecture.md#camera-setting-notifications).
+  Listen under **Developer tools → Events** and check the channel. Switches
+  report `enabled`; modes report `value`. A camera may expose a setting in
+  the app without forwarding it to your account. Unlisted switches need a
+  matching inventory row; a lens report needs an unambiguous video channel.
+  The diagnostics download includes `push.unhandled_status_reports` when
+  nonzero. It counts SDK-validated properties for known cameras that do not
+  match a supported setting, channel, version, domain or value shape. It
+  counts reports, not unique settings. The counter resets with the handler;
+  it stores no property names, values or payloads.
+  For v4 reports with a domain but no matching mapping (including an
+  unsupported channel or value format), `push.unmapped_v4` breaks down
+  counts by four fixed property labels: `battery_status`, `laser_switch`,
+  `object_removal`, and `intercom_target_tracking`. Other unmatched values
+  count only by JSON type: `other_object`, `other_array`, `other_boolean`,
+  `other_number`, `other_string` or `other_null`. Only nonzero counts appear.
+  A recognized mapping rejected later by the inventory check contributes
+  only to the overall total. These counts do not identify a camera, prove
+  a feature is enabled, trigger a refresh or fire an event.
 - **Push reconnect attempts** counts SDK connection attempts after the first,
   not HA's startup retries. Listener totals can reset on reload. A missing
   count is `unknown`, not zero.
@@ -86,6 +105,66 @@ This check remembers the last 1,024 distinct motion triggers with a usable
 ID and timestamp per account entry, in memory only. A different ID at the
 same time can still trigger motion. Raw `ezviz_push_event` deliveries are
 not deduplicated; lens and intercom events are handled separately.
+
+## Discover unknown push messages
+
+Discovery is **off by default**. It observes the existing Channel-99 listener
+for **one loaded account**. It does not log in again, subscribe to new topics,
+write camera settings or turn unknown messages into automation events.
+
+1. As an administrator, open **Developer tools → Actions** and select
+   **EZVIZ Cloud: Manage push discovery** (`ezviz_cloud.push_discovery`).
+   Choose the account and **Start summary only** (`start`), or **Start with
+   private unknown messages** (`start_with_samples`) to keep examples too.
+   The default is 60 minutes; choose 1–10,080 minutes (up to seven days).
+2. Note the model, firmware, lens and approximate time of each observation.
+   Try one setting at a time and compare both directions. A camera can report
+   two different modes with the same `enabled` flag. Compare a fresh poll and
+   watch for paired reports instead of assuming each one means a new change.
+3. Use **Stop and keep report** (`stop`) or wait for the duration to expire.
+   Download **account** diagnostics (not device diagnostics). Look under
+   `push_discovery`. Match `device_N` to the same download's `devices` list.
+4. **Only if you opted into private examples**, run **Get private unknown
+   push samples** (`ezviz_cloud.get_unknown_pushes`) for that account in
+   Developer tools. Match each response's `row` to the summary and inspect
+   its `message` locally. Reading does not clear the samples.
+5. Run **Clear and stop** (`clear`) to erase both stores. A new start replaces
+   a stopped report, not a running one. Everything is kept in RAM and cleared
+   on unload, restart, or 24 hours after capture ends. Retrieve before reloading.
+
+**Keep the private response private.** It can contain device or account IDs,
+addresses, access tokens, signed image links, names, schedules or other personal
+data. Do not post it on GitHub, paste it into chat, or use the action in
+automations or scripts that can retain traces. Use synthetic examples when
+sharing a new format. Review even the summary before sharing: it reveals device
+features and approximate activity. Neither action accepts anonymous or ordinary
+user requests.
+
+### Reading the report
+
+- Rows count decoded callbacks before filtering. The `family` is an SDK
+  notification layout (CSV number or JSON type), **not** a broker topic.
+  `channel` is the reported lens or device index; zero is not the same as
+  an absent channel. An unattributed record is not assigned to a camera.
+- Known schema labels, field types, family-specific codes, first/last offsets
+  (seconds since start) and outcome counts help distinguish an unsupported
+  setting from a duplicate or rejected channel. An opaque `property_…` or
+  `json_…` label is comparable only within that session. A property name
+  alone does not prove support. A forwarded alarm can still have an unknown code.
+- Up to 256 distinct rows are retained. `counts.overflow` counts further
+  deliveries that would need a new row. In private mode the first and latest
+  complete messages per unknown row are kept within **1 MiB of JSON per account**,
+  at most 16 KiB per message. The least recently used sample groups are evicted
+  first. `sample_evictions` counts displaced sample groups;
+  `sample_skipped` counts oversize or unserializable examples. No truncated JSON
+  is returned. Only nonzero counts appear.
+- These are the original **decoded SDK callbacks**, including any opaque
+  `raw_fields`, before HA adds a device ID. They are not the original wire
+  bytes. The SDK may already have parsed a CSV string, converted numbers or
+  dropped extra fields. The additional `push.delivery` transport counters
+  (direct, control, binary, unhandled and errors) cover the SDK listener's
+  lifetime, **not** just this window. Traffic never forwarded by EZVIZ or
+  discarded before the callback cannot be sampled here.
 
 ## Common symptoms
 

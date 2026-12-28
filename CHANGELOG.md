@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Add admin-only [push discovery](docs/troubleshooting.md#discover-unknown-push-messages)
+  to count Channel-99 report types without changing automations. An explicit
+  private mode retains bounded, temporary examples of unknown messages outside
+  diagnostics. **Never share the unredacted action response.**
+
+- Add [`ezviz_device_status_event`](docs/architecture.md#camera-setting-notifications)
+  for Channel-99 camera setting reports. It recognizes boolean reports for
+  all 45 SDK switch IDs, inventory-backed extra switches, alarm notifications
+  and 21 v4 properties, including separate indicator night mode, fill-light
+  modes, WDR levels, audio and tracking settings. Diagnostics count unmapped
+  v4 reports without exposing payloads. Supported reports request an earlier
+  refresh; `ezviz_push_event` and alarms are unchanged.
+
 ## 0.5.0
 
 This release improves multi-lens alarm images, push diagnostics and recording.

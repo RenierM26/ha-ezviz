@@ -19,6 +19,7 @@ from .const import (
     OPTIONS_KEY_CAMERAS,
 )
 from .coordinator import EzvizDataUpdateCoordinator
+from .push_discovery import PushDiscovery
 from .runtime import EzvizConfigEntry
 
 # Values are deliberately selected, never copied from entry.as_dict()/SDK payloads.
@@ -202,7 +203,10 @@ async def _async_diagnostics(
     for entity in entities:
         entities_by_device[entity.device_id].append(entity)
     # Export-local aliases; no serial hashes, names, registry IDs or entity IDs.
-    for index, serial in enumerate(sorted(known), 1):
+    aliases = {
+        serial: f"device_{index}" for index, serial in enumerate(sorted(known), 1)
+    }
+    for serial, alias in aliases.items():
         if device is not None and (
             device.id not in registered_ids
             or (DOMAIN, serial) not in device.identifiers
@@ -211,7 +215,7 @@ async def _async_diagnostics(
         result["devices"].append(
             _device_record(
                 serial,
-                f"device_{index}",
+                alias,
                 coordinator,
                 entry.options,
                 [
@@ -223,6 +227,13 @@ async def _async_diagnostics(
             )
         )
     push = runtime.push
+    discovery = getattr(push, "discovery", None)
+    if (
+        device is None
+        and isinstance(discovery, PushDiscovery)
+        and (report := discovery.snapshot(aliases)) is not None
+    ):
+        result["push_discovery"] = report
     if push is None:
         result["push"] = {"state": "not_started"}
     else:

@@ -13,7 +13,7 @@ This describes current contracts; it is not a proposal to replace working owners
 | Committed per-camera options and key changes | `credentials.py` | Serialize device operation and local commit; reject conflicting edits; do not resurrect removed entries. |
 | Account polling, accepted inventory and command executor ownership | `coordinator.py`, `workers.py` | One shared poll owner; retain pending work through cancellation/unload; native tests block network/DNS. |
 | Alarm ordering and replay | `alarm_state.py` | Keep independent camera and lens image histories. Motion-trigger deduplication is separate from image revisions and lens events. |
-| Push start, retry, fatal classification, status readback hints and cached event projection | `mqtt.py` | Polling remains independent; authenticate only for actual auth failures; never read lock-held SDK diagnostics on the event loop. |
+| Push start, retry, fatal classification, status readback hints and cached event projection | `mqtt.py`, `device_status.py` | Polling remains independent; authenticate only for actual auth failures; never read lock-held SDK diagnostics on the event loop. |
 | Account lifetime and cleanup | `RuntimeCleanup`, `entry.runtime_data` | Stop push and outstanding work before closing HTTP; retain ownership when foreground unload times out or cleanup fails. |
 | Entity presentation and actions | Canonical HA platform modules | Preserve unique IDs/action names; use shared availability, cached observations and safe errors rather than guessing permissions. |
 | Shared availability and inventory commands | `availability.py`, `inventory.py`, `entity.py` | Offline/missing/stale state is not available; no optimistic plug state update before accepted polling. |
@@ -50,13 +50,144 @@ Require the embedded device ID and any aliases or envelope ID to agree before
 scheduling a settings refresh, publishing a bus event or merging an alarm.
 The coordinator also validates supplied identities against its target camera.
 
-The decoded Channel-99 `devStatus` family is separate from the alarm and
-intercom paths. For a camera already in this entry, unqualified device-wide
-(channel zero) reports for voice prompt, status light, infrared, sound,
-watermark or binary defence can request an earlier account poll. The
-integration passes only the serial across the thread boundary. It never
-uses the pushed value to overwrite a lens, create a capability, confirm a
-command or mark a device healthy.
+Use **Developer tools → Events** to listen for `ezviz_device_status_event`.
+For example, a camera reporting all-day recording may produce this event:
+
+```yaml
+event_type: ezviz_device_status_event
+data:
+  device_id: "<Home Assistant device ID>"
+  channel: 0
+  setting: all_day_recording
+  enabled: true
+```
+
+Filter on `device_id`, `channel` and `setting`. Each event includes either
+`enabled` (a boolean) or, for a mode, `value` (one of the strings below).
+Only `iot_wdr` also includes `level` (an integer from 0 to 100).
+No serial, account ID, arbitrary property name, schedule or image URL is
+included. Channel `0` means device-wide. A positive channel must match
+an unambiguous video resource in that camera's current inventory. It is
+the reported local index, not a guess about which physical lens changed.
+Only enabled, registered devices in the receiving entry's camera inventory
+can fire this event.
+
+**What actually arrives?** The [SDK's device observations](https://github.com/RenierM26/pyEzvizApi/blob/v3.1.0/docs/channel99-evidence.md)
+include Channel-99 switches 1, 3, 10, 22, 29 and 702, plus the indicator
+feature and alarm notification setting. The H9c also reported 21, 31,
+32, 38 and 42 during an indicator test; those switches were not individually
+toggled. The tables below describe what the handler accepts, **not** a
+guarantee of delivery. For example, changes to microphone volume and
+notification cooldown did not produce matching reports in those tests.
+
+### Switch and defence reports
+
+An unqualified `switch_N` report (v3 or no version) needs a JSON boolean,
+not `0`, `1` or a string. These are the event names for all 45 switch IDs
+in SDK 3.1.0. A switch label is not a capability or a new entity.
+
+| ID | Setting | ID | Setting | ID | Setting |
+| ---: | --- | ---: | --- | ---: | --- |
+| 1 | `voice_prompt` | 22 | `sound` | 301 | `flicker_light_on_movement` |
+| 2 | `stream_adaptive` | 23 | `baby_care` | 303 | `alarm_light` |
+| 3 | `status_led` | 24 | `logo` | 305 | `pir_motion_activated_light` |
+| 4 | `intelligent_analysis` | 25 | `motion_tracking` | 306 | `tamper_alarm` |
+| 5 | `log_upload` | 26 | `channel_offline_notify` | 451 | `switch_451` |
+| 6 | `defence_plan` | 29 | `all_day_recording` | 458 | `switch_458` |
+| 7 | `privacy` | 32 | `auto_sleep` | 600 | `outlet_power_recover` |
+| 8 | `sound_localization` | 34 | `roaming_status` | 604 | `wdr` |
+| 9 | `cruise` | 35 | `device_4g` | 611 | `chime_indicator_light` |
+| 10 | `infrared_light` | 37 | `alarm_remind_mode` | 617 | `distortion_correction` |
+| 11 | `wifi` | 39 | `outdoor_ringing_sound` | 650 | `follow_movement` |
+| 12 | `wifi_marketing` | 40 | `intelligent_picture_quality` | 651 | `cruise_tracking` |
+| 13 | `wifi_status_light` | 41 | `human_activated_light` | 700 | `partial_image_optimize` |
+| 14 | `plug` | 101 | `doorbell_talk` | 701 | `auto_zoom_tracking` |
+| 21 | `sleep` | 200 | `people_detection` | 702 | `logo_watermark` |
+
+For example, filter on `setting: sleep` and `enabled: true` for switch 21.
+IDs 451 and 458 retain numeric labels: a boolean doesn't identify a
+detection mode or mean a door was unlocked. For other, **unlisted** IDs
+(1–9999), the event uses a numeric label such as `switch_31` only if
+the camera's latest raw `SWITCH` inventory contains a binary row for
+that ID on the same channel. An unscoped row counts only for channel 0.
+The flattened switch list and capability flags do not qualify.
+
+Separately, unqualified `defence_setting.status` (v3 or no version,
+channel 0, integer 0 or 1) produces `alarm_notification` with `enabled`.
+This is not motion detection or Do Not Disturb.
+
+### V4 feature reports
+
+These 21 domain/key pairs require an exact match, including the channel
+and JSON value types. “Video 1” means a reported video resource with local
+index 1, not the first item in a list. Do not infer a second lens or a
+writable control. Only the main indicator has a confirmed v4 push example
+here. The other formats come from SDK and Android property contracts and
+offline replays, not confirmed delivery. For example, on one H9c the
+shared feed reported recording changes via switch 29, not `RecordMode`.
+
+| Channel | Domain/key | Setting | Event field |
+| --- | --- | --- | --- |
+| 0 | `IndicatorLight/IndicatorLightCfg` | `status_led` or `indicator_night_mode` | Boolean `enabled` with `mode` equal to `lightKeepOn` or `nightMode`, respectively |
+| Video | `SupplementLightMgr/ImageSupplementLightModeSwitchParams` | `intelligent_fill_light` or `night_fill_mode` | Bare boolean field `enabled`, or Video 1 mode as described below |
+| Video | `ImageAdjust/MultiCameraColorBalanceSwitch` | `multi_camera_color_balance` | Boolean `enabled` |
+| Video 1 | `SoundSetting/SoundPlan` | `alarm_sound_plan` | Boolean `enabled`; no schedule contents |
+| Video | `ImageAdjustment/WideAngleMode` | `wide_angle_mode` | `enabled` from integer `type` 0 or 1 |
+| Video | `RecordStorage/RecordMode` | `recording_mode` | `value`: `event`, `all_day` or `pre_roll` from `event`, `allDay` or `preRolling` |
+| Video | `LensCleaning/DefogCfg` | `lens_defog` | `value`: `off` when disabled, otherwise `auto` or `on` from `defogMode` `auto` or `open` |
+| Video 1 | `AudioMgr/MicAdaptive` | `microphone_auto_gain` | `enabled` from boolean `gainEnabled`, not microphone volume |
+| Video 1 | `AudioMgr/AudioSourceEnhancement` | `audio_source_enhancement` | Boolean `enabled` |
+| Video 1 | `AudioMgr/DirectionalPickup` | `directional_pickup` | Boolean `enabled` |
+| Video 1 | `SoundSetting/MutePlan` | `mute_schedule` | Boolean `enabled`, not the current mute state |
+| Video 1 | `ImageExposure/AntiBandingParams` | `anti_banding` | Boolean `enabled`, not a frequency |
+| Video 1 | `ImageEnhance/LowLightImageEnhanceCfg` | `low_light_enhancement` | Boolean `enabled` |
+| Video 1 | `FillLight/NightVisionAdaptMode` | `adaptive_night_vision` | Boolean `enabled` |
+| Video 1 | `ImageBacklight/WDR` | `iot_wdr` | `enabled` from `hdrSwitchEnabled` (`open` or `close`) and `level` from integer `WDRLevel1` (0–100); both required |
+| Video 1 | `RecordStorage/RecordCompressionParams` | `smart_compression` | Boolean `enabled` |
+| Video 1 | `VehicleDetections/VehicleTraceSwitch` | `vehicle_tracking` | Boolean `enabled` |
+| Video 1 | `PTZMasterSlaveTrace/LinkedTrackingAdvancedCfg` | `linked_tracking_takeover` | `enabled` from boolean `trackingTakeoverEnabled` |
+| Video 1 | `PTZTrace/AutoTraceParams` | `tracking_zoom` | `enabled` from boolean `trackZoomEnabled`, not tracking itself |
+| Video 1 | `SensorLight/RadarFMCfg` | `radar_interference_suppression` | Boolean `enabled`; not the door lock property at index 0 |
+| Video 1 | `EnergySaving/WakeupStrategyCfg` | `timed_wakeup` | Boolean `enabled`, not the interval or current power state |
+
+**Lighting modes:** Only `lightKeepOn` shares an event with v3 switch 3.
+An absent or unrecognized indicator mode cannot identify the control.
+For fill light, a boolean without `supplementLightSwitchMode` remains a
+binary report. When that field is present, only these Video 1 combinations
+produce `night_fill_mode`: false + `irLight` → `off`, true + `irLight` →
+`infrared`, true + `eventIntelligence` → `smart`. No second binary event
+is emitted. Unknown combinations do not trigger a setting automation.
+
+For example, a change from infrared to smart fill light can fire this
+event even though the light stayed enabled:
+
+```yaml
+event_type: ezviz_device_status_event
+data:
+  device_id: "<Home Assistant device ID>"
+  channel: 1
+  setting: night_fill_mode
+  value: smart
+```
+
+The SDK documents the separate [indicator controls](https://github.com/RenierM26/pyEzvizApi/blob/v3.1.0/docs/pagelist-state.md#indicator-daylight-picker-and-global-night-mode)
+and [image modes](https://github.com/RenierM26/pyEzvizApi/blob/v3.1.0/docs/image-controls.md).
+The IoT WDR report is not the legacy `wdr` switch 604. Changes in level
+alone pass through even while the reported enable flag stays the same.
+
+### Timing and state
+
+The handler suppresses identical reports for the same device, channel
+and setting for one second after emission. This combines paired H9c LED
+reports in either order. A different value passes immediately. Each entry
+keeps at most 256 device/channel/setting combinations.
+
+This is a **report**, not proof of a transition or a successful command.
+Reports can repeat or be missed. Only the account's Channel-99 notifications
+are available, not all camera-to-cloud MQTT traffic. A supported report for
+a known camera also requests an earlier account poll. The pushed value never
+overwrites a lens, creates a capability or marks a device healthy. Entity
+state comes from the poll and may still be stale when the event fires.
 
 The first hint requests the existing delayed setting readback (normally
 two seconds, subject to HA coordinator throttling). A burst shares one
@@ -64,6 +195,26 @@ deadline; a write still gets its full propagation delay. Reports arriving
 during readback can queue one trailing refresh. Missing, unsupported or
 ambiguous reports leave normal polling in charge. Device status payloads
 are not published as `ezviz_push_event` alarms, even with both serial aliases.
+
+## Push discovery boundaries
+
+[Discovery](troubleshooting.md#discover-unknown-push-messages) observes the
+existing SDK callback before HA routing and records the outcome on the HA
+event loop. A new window has a fresh random key; queued work from an old
+window cannot enter a new report. The diagnostics serializer uses only
+bounded protocol numbers, fixed labels, temporary aliases, types and
+counters. Account aliases are assigned at export. Device downloads omit
+the discovery report.
+
+Private capture is a separate choice. Only its admin action returns the
+original decoded JSON, never the diagnostics serializer. Unmapped, malformed,
+out-of-scope and unlisted numeric settings qualify, including inventory-backed
+fallbacks. For other notifications, recognized family-1 code 10002 and SDK
+intercom codes with absent or zero subtype are excluded. Other families,
+subtypes and unattributed messages can be sampled even if the existing raw
+event is forwarded. This is a sampling rule, not an alarm classification.
+No new message is published on either event bus. The listener continues to use
+the same filter, inventory checks and one-second setting coalescer.
 
 ## Startup and shutdown
 

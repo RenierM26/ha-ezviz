@@ -11,6 +11,9 @@ not Home Assistant's built-in **EZVIZ** integration.
 Give the installed tag or exact main commit, HA version, model/firmware and
 owner/shared-account role. Describe the exact failed action, expected/observed
 behavior and whether it recovered; distinguish HA state from physical outcomes.
+Never attach private push-discovery action responses. They contain unredacted
+messages. Reproduce the structure with synthetic data instead.
+
 Review the complete diagnostics download, HA envelope/filename and minimal log
 excerpts before sharing. Do not attach secrets, serials or signed/private URLs.
 
