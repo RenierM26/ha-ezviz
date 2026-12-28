@@ -628,6 +628,12 @@
         }
     },
     "exceptions": {
+        "push_unavailable": {
+            "message": "Select a loaded EZVIZ Cloud account with push notifications enabled."
+        },
+        "push_discovery_running": {
+            "message": "Push discovery is already running. Stop or clear the current session first."
+        },
         "credential_storage_failed": {
             "message": "EZVIZ credentials could not be read or saved safely. Check storage; setup or migration will retry."
         },
@@ -878,6 +884,14 @@
         }
     },
     "selector": {
+        "push_discovery_operation": {
+            "options": {
+                "start": "Start summary only",
+                "start_with_samples": "Start with private unknown messages",
+                "stop": "Stop and keep report",
+                "clear": "Clear and stop"
+            }
+        },
         "mfa_method": {
             "options": {
                 "sms": "SMS",
@@ -923,6 +937,34 @@
         }
     },
     "services": {
+        "push_discovery": {
+            "name": "Manage push discovery",
+            "description": "Collect a temporary summary for account diagnostics. Private mode also keeps unredacted unknown messages in memory. These can contain device IDs, private URLs and personal data. Admins only.",
+            "fields": {
+                "config_entry_id": {
+                    "name": "Account",
+                    "description": "Select a loaded EZVIZ Cloud account with push enabled."
+                },
+                "operation": {
+                    "name": "Operation",
+                    "description": "Starting replaces a stopped report. Stop keeps it for 24 hours or until reload. Clear erases it immediately."
+                },
+                "duration_minutes": {
+                    "name": "Duration",
+                    "description": "Capture time in minutes (up to seven days). Used only when starting."
+                }
+            }
+        },
+        "get_unknown_pushes": {
+            "name": "Get private unknown push samples",
+            "description": "Return unredacted messages from a private discovery session. Use only in Developer tools. Do not share the response or store it in automation traces. Admins only.",
+            "fields": {
+                "config_entry_id": {
+                    "name": "Account",
+                    "description": "Select a loaded EZVIZ Cloud account with push enabled."
+                }
+            }
+        },
         "capture_picture": {
             "description": "Take a new picture through the EZVIZ cloud and show it in the snapshot image entity. Works without RTSP and wakes battery devices from standby.",
             "name": "Capture picture"

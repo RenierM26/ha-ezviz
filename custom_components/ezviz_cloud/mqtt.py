@@ -30,6 +30,7 @@ from homeassistant.util import dt as dt_util
 from .const import DOMAIN
 from .coordinator import EzvizDataUpdateCoordinator
 from .device_status import SettingReport, setting_report, unmapped_v4_bucket
+from .push_discovery import Observation, PushDiscovery
 from .workers import create_critical_task, create_executor_task
 
 _LOGGER = logging.getLogger(__name__)
@@ -38,6 +39,21 @@ PUSH_RETRY_SECONDS = 300
 PUSH_STOP_TIMEOUT_SECONDS = 5
 PUSH_HEALTH_SECONDS = 5
 PUSH_COUNTERS = ("received", "decoded", "decode_errors", "callback_errors")
+# Listener totals, not capture-window counts. Some of these stages never
+# deliver a decoded callback, so discovery cannot report their raw messages.
+_TRANSPORT_COUNTERS = (
+    "inactive",
+    "oversized",
+    "invalid_envelope",
+    "control",
+    "direct",
+    "binary",
+    "unhandled",
+    "invalid_control",
+    "invalid_binary",
+    "invalid_body",
+    "no_callback",
+)
 # SDK 2.0.0 has no typed auth-fatal subtype and sometimes omits a cause.
 # Match only its two explicit auth markers, never arbitrary fatal error text.
 _AUTH_FATAL_MESSAGES = {
@@ -69,6 +85,7 @@ class EzvizMqttHandler:
         self._fatal_error_type: str | None = None
         self._fatal_failure_category: str | None = None
         self._stopping = asyncio.Event()
+        self.discovery = PushDiscovery()
         self._unhandled_status_reports = 0
         self._unmapped_v4: dict[str, int] = {}
         self._recent_reports: OrderedDict[
@@ -203,6 +220,7 @@ class EzvizMqttHandler:
     async def async_stop(self) -> None:
         """Stop retries and bound the caller's wait for SDK cleanup."""
         self._stopping.set()
+        self.discovery.clear()
         if self._stop_task is None:
             self._stop_task = create_critical_task(
                 self._hass, self._async_finish_stop(), "EZVIZ push cleanup"
@@ -318,12 +336,32 @@ class EzvizMqttHandler:
                 result[key] = value
         delivery = snapshot.get("delivery")
         if isinstance(delivery, dict):
+            extra = _TRANSPORT_COUNTERS if self.discovery.has_report else ()
             result["delivery"] = {
                 key: count
-                for key in (*PUSH_COUNTERS, "callback_attempts")
+                for key in (*PUSH_COUNTERS, "callback_attempts", *extra)
                 if type(count := delivery.get(key)) is int and count >= 0
             }
         return result
+
+    def _record_discovery(
+        self,
+        observation: Observation,
+        outcome: str,
+        report: SettingReport | None = None,
+    ) -> None:
+        """Attribute only against this entry's inventory, on the HA loop."""
+        serial = observation.serial
+        self.discovery.record(
+            observation,
+            outcome,
+            in_inventory=serial is not None
+            and (
+                serial in (self._coordinator.data or {})
+                or serial in self._coordinator.inventory_data
+            ),
+            report=report,
+        )
 
     def _handle_status(
         self,
@@ -331,19 +369,30 @@ class EzvizMqttHandler:
         report: SettingReport | None,
         received: float,
         bucket: str | None,
+        observation: Observation | None = None,
     ) -> None:
         """Route a validated camera report on the HA loop, never as an alarm."""
-        if (
-            self._stopping.is_set()
-            or self._coordinator.shutting_down
-            or serial not in (self._coordinator.data or {})
-        ):
+        if self._stopping.is_set() or self._coordinator.shutting_down:
             return
+        outcome = self._route_status(serial, report, received, bucket)
+        if observation is not None:
+            self._record_discovery(observation, outcome, report)
+
+    def _route_status(
+        self,
+        serial: str,
+        report: SettingReport | None,
+        received: float,
+        bucket: str | None,
+    ) -> str:
+        """Return the actual disposition without performing a second registry lookup."""
+        if serial not in (self._coordinator.data or {}):
+            return "not_camera"
         if report is None or not report.matches_camera(self._coordinator.data[serial]):
             self._unhandled_status_reports += 1
             if bucket is not None:
                 self._unmapped_v4[bucket] = self._unmapped_v4.get(bucket, 0) + 1
-            return
+            return "unmapped" if report is None else "scope_mismatch"
 
         # Preserve the shared readback even if the device is not registered
         # yet or the report duplicates a second representation of a setting.
@@ -352,7 +401,7 @@ class EzvizMqttHandler:
             (DOMAIN, serial), self._entry
         )
         if device is None or device.disabled:
-            return
+            return "unregistered" if device is None else "disabled"
 
         # H9c can send both switch_3 and IndicatorLightCfg for one change.
         # Use local arrival time, not the vendor clocks. Repeats must not
@@ -364,7 +413,7 @@ class EzvizMqttHandler:
             and previous[0] == report
             and 0 <= received - previous[1] < _STATUS_WINDOW
         ):
-            return
+            return "duplicate"
         self._recent_reports[key] = report, received
         self._recent_reports.move_to_end(key)
         if len(self._recent_reports) > _STATUS_CACHE_LIMIT:
@@ -379,21 +428,29 @@ class EzvizMqttHandler:
         if report.level is not None:
             payload["level"] = report.level
         self._hass.bus.async_fire("ezviz_device_status_event", payload)
+        return "emitted"
 
     def _on_message(self, event: dict) -> None:
         """Handle incoming MQTT push message (called from MQTT thread)."""
         if self._stopping.is_set() or not isinstance(event, dict):
             return
+        observation = self.discovery.observe(event)
         ext = event.get("ext")
         if not isinstance(ext, dict):
+            if observation is not None:
+                self._hass.loop.call_soon_threadsafe(
+                    self._record_discovery, observation, "invalid"
+                )
             return
         # The SDK still calls us on conflicting identities. Validate before
-        # scheduling any HA work, and never pass raw status data to the loop.
+        # scheduling any camera work. Discovery never changes the routing decision.
         if ext.get("x-type") == "devStatus":
             # The SDK represents both absent and malformed versions as None.
-            if not isinstance(ext.get("version", ""), str):
-                return
-            status = normalize_device_status_event(event)
+            status = (
+                normalize_device_status_event(event)
+                if isinstance(ext.get("version", ""), str)
+                else None
+            )
             if status is not None:
                 report = setting_report(status)
                 self._hass.loop.call_soon_threadsafe(
@@ -402,6 +459,11 @@ class EzvizMqttHandler:
                     report,
                     monotonic(),
                     unmapped_v4_bucket(status) if report is None else None,
+                    observation,
+                )
+            elif observation is not None:
+                self._hass.loop.call_soon_threadsafe(
+                    self._record_discovery, observation, "invalid"
                 )
             return
         serial = ext.get("device_serial")
@@ -409,6 +471,10 @@ class EzvizMqttHandler:
             not isinstance(serial, str)
             or summarize_notification(event, target_serial=serial)["target"] != "match"
         ):
+            if observation is not None:
+                self._hass.loop.call_soon_threadsafe(
+                    self._record_discovery, observation, "unattributed"
+                )
             return
         event = deepcopy(event)
 
@@ -443,6 +509,8 @@ class EzvizMqttHandler:
             # Local delivery time, not the vendor timestamp or a status hint.
             self.last_notification = dt_util.utcnow()
             self._hass.bus.async_fire("ezviz_push_event", event)
+            if observation is not None:
+                self._record_discovery(observation, "forwarded")
 
         # Schedule on HA event loop
         self._hass.loop.call_soon_threadsafe(_handle)

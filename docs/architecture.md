@@ -196,6 +196,26 @@ during readback can queue one trailing refresh. Missing, unsupported or
 ambiguous reports leave normal polling in charge. Device status payloads
 are not published as `ezviz_push_event` alarms, even with both serial aliases.
 
+## Push discovery boundaries
+
+[Discovery](troubleshooting.md#discover-unknown-push-messages) observes the
+existing SDK callback before HA routing and records the outcome on the HA
+event loop. A new window has a fresh random key; queued work from an old
+window cannot enter a new report. The diagnostics serializer uses only
+bounded protocol numbers, fixed labels, temporary aliases, types and
+counters. Account aliases are assigned at export. Device downloads omit
+the discovery report.
+
+Private capture is a separate choice. Only its admin action returns the
+original decoded JSON, never the diagnostics serializer. Unmapped, malformed,
+out-of-scope and unlisted numeric settings qualify, including inventory-backed
+fallbacks. For other notifications, recognized family-1 code 10002 and SDK
+intercom codes with absent or zero subtype are excluded. Other families,
+subtypes and unattributed messages can be sampled even if the existing raw
+event is forwarded. This is a sampling rule, not an alarm classification.
+No new message is published on either event bus. The listener continues to use
+the same filter, inventory checks and one-second setting coalescer.
+
 ## Startup and shutdown
 
 1. Setup consults retained cleanup ownership. It must not create another client

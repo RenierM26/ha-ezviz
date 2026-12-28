@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add admin-only [push discovery](docs/troubleshooting.md#discover-unknown-push-messages)
+  to count Channel-99 report types without changing automations. An explicit
+  private mode retains bounded, temporary examples of unknown messages outside
+  diagnostics. **Never share the unredacted action response.**
+
 - Add [`ezviz_device_status_event`](docs/architecture.md#camera-setting-notifications)
   for Channel-99 camera setting reports. It recognizes boolean reports for
   all 45 SDK switch IDs, inventory-backed extra switches, alarm notifications

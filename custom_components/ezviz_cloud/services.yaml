@@ -41,3 +41,39 @@ ptz_control_coordinates:
             - "1"
             - "2"
           translation_key: ptz_lens
+
+push_discovery:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: ezviz_cloud
+    operation:
+      required: true
+      selector:
+        select:
+          mode: dropdown
+          options:
+            - start
+            - start_with_samples
+            - stop
+            - clear
+          translation_key: push_discovery_operation
+    duration_minutes:
+      default: 60
+      selector:
+        number:
+          min: 1
+          max: 10080
+          step: 1
+          mode: box
+          unit_of_measurement: min
+
+get_unknown_pushes:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: ezviz_cloud
