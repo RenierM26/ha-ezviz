@@ -7,6 +7,7 @@ from typing import Any
 from pyezvizapi.constants import DeviceSwitchType
 from pyezvizapi.devices.channels import camera_channels
 from pyezvizapi.devices.observation import power_state
+from pyezvizapi.devices.settings import NightFillLightMode
 from pyezvizapi.push.notifications import DeviceStatusEvent
 
 # Public names, not capability flags, write routes or evidence of delivery.
@@ -60,12 +61,38 @@ _SWITCH_SETTINGS = {
     DeviceSwitchType.LOGO_WATERMARK: "logo_watermark",
 }
 
-_VIDEO_FLAGS = {
-    (
-        "SupplementLightMgr",
-        "ImageSupplementLightModeSwitchParams",
-    ): "intelligent_fill_light",
-    ("ImageAdjust", "MultiCameraColorBalanceSwitch"): "multi_camera_color_balance",
+# The traced app routes for these flags are Video/1. Don't assume a
+# sibling lens (or another resource with the same property) implements them.
+_VIDEO_ONE_FLAGS = {
+    ("SoundSetting", "SoundPlan"): ("alarm_sound_plan", "enabled"),
+    ("SoundSetting", "MutePlan"): ("mute_schedule", "enabled"),
+    ("AudioMgr", "MicAdaptive"): ("microphone_auto_gain", "gainEnabled"),
+    ("AudioMgr", "AudioSourceEnhancement"): ("audio_source_enhancement", "enabled"),
+    ("AudioMgr", "DirectionalPickup"): ("directional_pickup", "enabled"),
+    ("ImageExposure", "AntiBandingParams"): ("anti_banding", "enabled"),
+    ("ImageEnhance", "LowLightImageEnhanceCfg"): ("low_light_enhancement", "enabled"),
+    ("FillLight", "NightVisionAdaptMode"): ("adaptive_night_vision", "enabled"),
+    ("RecordStorage", "RecordCompressionParams"): ("smart_compression", "enabled"),
+    ("VehicleDetections", "VehicleTraceSwitch"): ("vehicle_tracking", "enabled"),
+    ("PTZMasterSlaveTrace", "LinkedTrackingAdvancedCfg"): (
+        "linked_tracking_takeover",
+        "trackingTakeoverEnabled",
+    ),
+    ("PTZTrace", "AutoTraceParams"): ("tracking_zoom", "trackZoomEnabled"),
+    ("SensorLight", "RadarFMCfg"): ("radar_interference_suppression", "enabled"),
+    ("EnergySaving", "WakeupStrategyCfg"): ("timed_wakeup", "enabled"),
+}
+# Fixed labels only. Never use vendor-supplied strings as diagnostic keys.
+_V4_HINTS = {
+    ("BatteryMgr", "BatteryStatus"): "battery_status",
+    ("LaserMgr", "LaserSwitch"): "laser_switch",
+    ("ObjectRemoval", "ObjectRemovalDetectionStatus"): "object_removal",
+    ("VideoIntercomTargetTracking", "TargetTrackingParams"): "intercom_target_tracking",
+}
+_NIGHT_FILL_MODES = {
+    NightFillLightMode.OFF: "off",
+    NightFillLightMode.INFRARED: "infrared",
+    NightFillLightMode.SMART: "smart",
 }
 _RECORDING_MODES = {"event": "event", "allDay": "all_day", "preRolling": "pre_roll"}
 
@@ -78,6 +105,7 @@ class SettingReport:
     setting: str
     value: bool | str
     unlisted_switch: int | None = None
+    level: int | None = None
 
     def matches_camera(self, data: Mapping[str, Any]) -> bool:
         """Validate scope against the receiving entry's latest poll at delivery."""
@@ -102,6 +130,58 @@ class SettingReport:
         )
 
 
+def unmapped_v4_bucket(status: DeviceStatusEvent) -> str | None:
+    """Classify a valid but unprojected v4 envelope without retaining its content."""
+    if status.version != "v4" or status.domain is None:
+        return None
+    if hint := _V4_HINTS.get((status.domain, status.key)):
+        return hint
+    value = status.value
+    if isinstance(value, bool):
+        return "other_boolean"
+    if isinstance(value, (int, float)):
+        return "other_number"
+    if isinstance(value, dict):
+        return "other_object"
+    if isinstance(value, list):
+        return "other_array"
+    if isinstance(value, str):
+        return "other_string"
+    return "other_null" if value is None else None
+
+
+def _video_one_report(
+    feature: tuple[str, str], value: dict[str, Any]
+) -> SettingReport | None:
+    """Read only the field defined for this specific Video/1 property."""
+    if flag := _VIDEO_ONE_FLAGS.get(feature):
+        name, field = flag
+        state = value.get(field)
+        return SettingReport(1, name, state) if isinstance(state, bool) else None
+    if feature == ("ImageBacklight", "WDR"):
+        # The IoT observation is distinct from the binary v3 switch 604.
+        state = value.get("hdrSwitchEnabled")
+        level = value.get("WDRLevel1")
+        if state in ("open", "close") and type(level) is int and 0 <= level <= 100:
+            return SettingReport(1, "iot_wdr", state == "open", level=level)
+    return None
+
+
+def _fill_report(channel: int, value: dict[str, Any]) -> SettingReport | None:
+    """Keep bare flags separate from the app's three-way night picker."""
+    enabled = value.get("enabled")
+    if not isinstance(enabled, bool):
+        return None
+    if "supplementLightSwitchMode" not in value:
+        return SettingReport(channel, "intelligent_fill_light", enabled)
+    if channel == 1:
+        pair = enabled, value["supplementLightSwitchMode"]
+        for mode, name in _NIGHT_FILL_MODES.items():
+            if pair == mode.value:
+                return SettingReport(channel, "night_fill_mode", name)
+    return None
+
+
 def _feature_report(status: DeviceStatusEvent) -> SettingReport | None:
     """Read only known v4 fields; never forward a feature object or free text."""
     channel, value = status.channel, status.value
@@ -113,9 +193,15 @@ def _feature_report(status: DeviceStatusEvent) -> SettingReport | None:
         if feature == ("IndicatorLight", "IndicatorLightCfg") and isinstance(
             enabled, bool
         ):
-            return SettingReport(0, "status_led", enabled)
+            mode = value.get("mode")
+            if mode == "nightMode":
+                return SettingReport(0, "indicator_night_mode", enabled)
+            if mode == "lightKeepOn":
+                return SettingReport(0, "status_led", enabled)
         return None
 
+    if feature == ("SupplementLightMgr", "ImageSupplementLightModeSwitchParams"):
+        return _fill_report(channel, value)
     if feature == ("RecordStorage", "RecordMode"):
         mode = value.get("recordMode")
         if isinstance(mode, str) and (name := _RECORDING_MODES.get(mode)):
@@ -126,20 +212,16 @@ def _feature_report(status: DeviceStatusEvent) -> SettingReport | None:
         if type(state) is int and state in (0, 1):
             return SettingReport(channel, "wide_angle_mode", bool(state))
         return None
-    if not isinstance(enabled, bool):
-        return None
-    if setting := _VIDEO_FLAGS.get(feature):
-        return SettingReport(channel, setting, enabled)
-    if channel == 1 and feature == ("SoundSetting", "SoundPlan"):
-        return SettingReport(channel, "alarm_sound_plan", enabled)
-    if feature == ("LensCleaning", "DefogCfg"):
-        if not enabled:
-            return SettingReport(channel, "lens_defog", "off")
-        if value.get("defogMode") in ("auto", "open"):
-            return SettingReport(
-                channel, "lens_defog", "auto" if value["defogMode"] == "auto" else "on"
-            )
-    return None
+    if isinstance(enabled, bool):
+        if feature == ("ImageAdjust", "MultiCameraColorBalanceSwitch"):
+            return SettingReport(channel, "multi_camera_color_balance", enabled)
+        if feature == ("LensCleaning", "DefogCfg"):
+            if not enabled:
+                return SettingReport(channel, "lens_defog", "off")
+            if value.get("defogMode") in ("auto", "open"):
+                mode = "auto" if value["defogMode"] == "auto" else "on"
+                return SettingReport(channel, "lens_defog", mode)
+    return _video_one_report(feature, value) if channel == 1 else None
 
 
 def setting_report(status: DeviceStatusEvent) -> SettingReport | None:

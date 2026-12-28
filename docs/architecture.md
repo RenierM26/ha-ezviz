@@ -62,8 +62,9 @@ data:
   enabled: true
 ```
 
-Filter on `device_id`, `channel` and `setting`. The fourth field is either
+Filter on `device_id`, `channel` and `setting`. Each event includes either
 `enabled` (a boolean) or, for a mode, `value` (one of the strings below).
+Only `iot_wdr` also includes `level` (an integer from 0 to 100).
 No serial, account ID, arbitrary property name, schedule or image URL is
 included. Channel `0` means device-wide. A positive channel must match
 an unambiguous video resource in that camera's current inventory. It is
@@ -117,22 +118,62 @@ This is not motion detection or Do Not Disturb.
 
 ### V4 feature reports
 
-The domain, key and value type must match. Only the indicator has a
-confirmed v4 push example here. The six video mappings use SDK cloud
-property formats tested with synthetic notifications. For example,
-a channel-1 `RecordStorage/RecordMode` report with `recordMode: preRolling`
-gives `channel: 1`, `setting: recording_mode` and `value: pre_roll`, not a
-switch-29 event. The alarm sound plan reports its schedule flag, not an alarm.
+These 21 domain/key pairs require an exact match, including the channel
+and JSON value types. “Video 1” means a reported video resource with local
+index 1, not the first item in a list. Do not infer a second lens or a
+writable control. Only the main indicator has a confirmed v4 push example
+here. The other formats come from SDK and Android property contracts and
+offline replays, not confirmed delivery. For example, on one H9c the
+shared feed reported recording changes via switch 29, not `RecordMode`.
 
 | Channel | Domain/key | Setting | Event field |
 | --- | --- | --- | --- |
-| 0 | `IndicatorLight/IndicatorLightCfg` | `status_led` | Boolean `enabled` |
-| Video | `SupplementLightMgr/ImageSupplementLightModeSwitchParams` | `intelligent_fill_light` | Boolean `enabled` |
+| 0 | `IndicatorLight/IndicatorLightCfg` | `status_led` or `indicator_night_mode` | Boolean `enabled` with `mode` equal to `lightKeepOn` or `nightMode`, respectively |
+| Video | `SupplementLightMgr/ImageSupplementLightModeSwitchParams` | `intelligent_fill_light` or `night_fill_mode` | Bare boolean field `enabled`, or Video 1 mode as described below |
 | Video | `ImageAdjust/MultiCameraColorBalanceSwitch` | `multi_camera_color_balance` | Boolean `enabled` |
-| Video 1 | `SoundSetting/SoundPlan` | `alarm_sound_plan` | Top-level boolean `enabled` only |
+| Video 1 | `SoundSetting/SoundPlan` | `alarm_sound_plan` | Boolean `enabled`; no schedule contents |
 | Video | `ImageAdjustment/WideAngleMode` | `wide_angle_mode` | `enabled` from integer `type` 0 or 1 |
 | Video | `RecordStorage/RecordMode` | `recording_mode` | `value`: `event`, `all_day` or `pre_roll` from `event`, `allDay` or `preRolling` |
 | Video | `LensCleaning/DefogCfg` | `lens_defog` | `value`: `off` when disabled, otherwise `auto` or `on` from `defogMode` `auto` or `open` |
+| Video 1 | `AudioMgr/MicAdaptive` | `microphone_auto_gain` | `enabled` from boolean `gainEnabled`, not microphone volume |
+| Video 1 | `AudioMgr/AudioSourceEnhancement` | `audio_source_enhancement` | Boolean `enabled` |
+| Video 1 | `AudioMgr/DirectionalPickup` | `directional_pickup` | Boolean `enabled` |
+| Video 1 | `SoundSetting/MutePlan` | `mute_schedule` | Boolean `enabled`, not the current mute state |
+| Video 1 | `ImageExposure/AntiBandingParams` | `anti_banding` | Boolean `enabled`, not a frequency |
+| Video 1 | `ImageEnhance/LowLightImageEnhanceCfg` | `low_light_enhancement` | Boolean `enabled` |
+| Video 1 | `FillLight/NightVisionAdaptMode` | `adaptive_night_vision` | Boolean `enabled` |
+| Video 1 | `ImageBacklight/WDR` | `iot_wdr` | `enabled` from `hdrSwitchEnabled` (`open` or `close`) and `level` from integer `WDRLevel1` (0–100); both required |
+| Video 1 | `RecordStorage/RecordCompressionParams` | `smart_compression` | Boolean `enabled` |
+| Video 1 | `VehicleDetections/VehicleTraceSwitch` | `vehicle_tracking` | Boolean `enabled` |
+| Video 1 | `PTZMasterSlaveTrace/LinkedTrackingAdvancedCfg` | `linked_tracking_takeover` | `enabled` from boolean `trackingTakeoverEnabled` |
+| Video 1 | `PTZTrace/AutoTraceParams` | `tracking_zoom` | `enabled` from boolean `trackZoomEnabled`, not tracking itself |
+| Video 1 | `SensorLight/RadarFMCfg` | `radar_interference_suppression` | Boolean `enabled`; not the door lock property at index 0 |
+| Video 1 | `EnergySaving/WakeupStrategyCfg` | `timed_wakeup` | Boolean `enabled`, not the interval or current power state |
+
+**Lighting modes:** Only `lightKeepOn` shares an event with v3 switch 3.
+An absent or unrecognized indicator mode cannot identify the control.
+For fill light, a boolean without `supplementLightSwitchMode` remains a
+binary report. When that field is present, only these Video 1 combinations
+produce `night_fill_mode`: false + `irLight` → `off`, true + `irLight` →
+`infrared`, true + `eventIntelligence` → `smart`. No second binary event
+is emitted. Unknown combinations do not trigger a setting automation.
+
+For example, a change from infrared to smart fill light can fire this
+event even though the light stayed enabled:
+
+```yaml
+event_type: ezviz_device_status_event
+data:
+  device_id: "<Home Assistant device ID>"
+  channel: 1
+  setting: night_fill_mode
+  value: smart
+```
+
+The SDK documents the separate [indicator controls](https://github.com/RenierM26/pyEzvizApi/blob/v3.1.0/docs/pagelist-state.md#indicator-daylight-picker-and-global-night-mode)
+and [image modes](https://github.com/RenierM26/pyEzvizApi/blob/v3.1.0/docs/image-controls.md).
+The IoT WDR report is not the legacy `wdr` switch 604. Changes in level
+alone pass through even while the reported enable flag stays the same.
 
 ### Timing and state
 

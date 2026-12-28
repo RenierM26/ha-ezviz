@@ -140,7 +140,7 @@ async def test_led_pair(
         version="v4",
         domain="IndicatorLight",
         key="IndicatorLightCfg",
-        value={"enabled": True, "mode": "PRIVATE"},
+        value={"enabled": True, "mode": "lightKeepOn", "extra": "PRIVATE"},
     )
     switch = _report(version="v3")
     first, second = (feature, switch) if feature_first else (switch, feature)
@@ -620,3 +620,280 @@ async def test_unknown_feature_values(hass: HomeAssistant, listener: Listener) -
     assert not listener.events
     assert not listener.raw
     assert listener.coordinator.settings._refresh_cancel is None
+
+
+def _feature(domain: str, key: str, value: object, index: str = "1") -> dict[str, Any]:
+    return _report(version="v4", localIndex=index, domain=domain, key=key, value=value)
+
+
+@pytest.mark.parametrize(
+    ("domain", "key", "field", "setting"),
+    [
+        ("AudioMgr", "MicAdaptive", "gainEnabled", "microphone_auto_gain"),
+        ("AudioMgr", "AudioSourceEnhancement", "enabled", "audio_source_enhancement"),
+        ("AudioMgr", "DirectionalPickup", "enabled", "directional_pickup"),
+        ("SoundSetting", "MutePlan", "enabled", "mute_schedule"),
+        ("ImageExposure", "AntiBandingParams", "enabled", "anti_banding"),
+        ("ImageEnhance", "LowLightImageEnhanceCfg", "enabled", "low_light_enhancement"),
+        ("FillLight", "NightVisionAdaptMode", "enabled", "adaptive_night_vision"),
+        ("RecordStorage", "RecordCompressionParams", "enabled", "smart_compression"),
+        ("VehicleDetections", "VehicleTraceSwitch", "enabled", "vehicle_tracking"),
+        (
+            "PTZMasterSlaveTrace",
+            "LinkedTrackingAdvancedCfg",
+            "trackingTakeoverEnabled",
+            "linked_tracking_takeover",
+        ),
+        ("PTZTrace", "AutoTraceParams", "trackZoomEnabled", "tracking_zoom"),
+        ("SensorLight", "RadarFMCfg", "enabled", "radar_interference_suppression"),
+        ("EnergySaving", "WakeupStrategyCfg", "enabled", "timed_wakeup"),
+    ],
+)
+async def test_video_one_flags(
+    listener: Listener, domain: str, key: str, field: str, setting: str
+) -> None:
+    """Match the exact channel, domain and field, not a nested or similar flag."""
+    data = listener.coordinator.data["CAM001"]
+    data["resourceInfos"] = [_video("1"), _video("2")]
+    before = deepcopy(data)
+    for invalid in (None, 0, 1, "true", [], {}):
+        await listener.deliver(_feature(domain, key, {field: invalid}))
+    for index in ("0", "2"):
+        await listener.deliver(_feature(domain, key, {field: True}, index))
+    await listener.deliver(_feature("wrong", key, {field: True}))
+    await listener.deliver(_feature(domain, key, {"plan": [{field: True}]}))
+    if field != "enabled":
+        await listener.deliver(_feature(domain, key, {"enabled": True}))
+    assert not listener.events
+    assert listener.coordinator.settings._refresh_cancel is None
+    for enabled in (True, False):
+        await listener.deliver(
+            _feature(domain, key, {field: enabled, "plan": ["PRIVATE"]})
+        )
+    assert listener.events == [
+        {
+            "device_id": listener.device_id,
+            "channel": 1,
+            "setting": setting,
+            "enabled": enabled,
+        }
+        for enabled in (True, False)
+    ]
+    assert listener.coordinator.settings._refresh_cancel is not None
+    assert data == before
+    assert not listener.raw
+    assert listener.handler.last_notification is None
+
+
+@pytest.mark.parametrize("feature_first", [True, False])
+async def test_indicator_modes(
+    listener: Listener, monkeypatch: pytest.MonkeyPatch, feature_first: bool
+) -> None:
+    """Only the regular indicator can be the second half of a switch-3 pair."""
+    monkeypatch.setattr(mqtt, "monotonic", lambda: 1.0)
+
+    def indicator(mode: str, enabled: bool = True) -> dict[str, Any]:
+        return _feature(
+            "IndicatorLight",
+            "IndicatorLightCfg",
+            {"enabled": enabled, "mode": mode},
+            "0",
+        )
+
+    led = indicator("lightKeepOn")
+    switch = _report(version="v3")
+    first, last = (led, switch) if feature_first else (switch, led)
+    for message in (
+        first,
+        indicator("nightMode"),
+        last,
+        indicator("nightMode"),
+        indicator("nightMode", False),
+        indicator("lightKeepOn", False),
+    ):
+        await listener.deliver(message)
+    assert [(e["setting"], e["enabled"]) for e in listener.events] == [
+        ("status_led", True),
+        ("indicator_night_mode", True),
+        ("indicator_night_mode", False),
+        ("status_led", False),
+    ]
+    assert all(e["channel"] == 0 for e in listener.events)
+    assert not listener.raw
+
+
+async def test_night_fill_modes(
+    listener: Listener, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Changing from infrared to smart does not change the enabled flag."""
+    monkeypatch.setattr(mqtt, "monotonic", lambda: 1.0)
+    listener.coordinator.data["CAM001"]["resourceInfos"] = [_video("1"), _video("2")]
+
+    def fill(enabled: object, mode: object, index: str = "1") -> dict[str, Any]:
+        return _feature(
+            "SupplementLightMgr",
+            "ImageSupplementLightModeSwitchParams",
+            {"enabled": enabled, "supplementLightSwitchMode": mode},
+            index,
+        )
+
+    for message in (
+        fill(True, "PRIVATE"),
+        fill(True, []),
+        fill(True, None),
+        fill(1, "irLight"),
+        fill(False, "eventIntelligence"),
+        fill(True, "irLight", "2"),
+    ):
+        await listener.deliver(message)
+    assert not listener.events
+    assert listener.coordinator.settings._refresh_cancel is None
+    for message in (
+        fill(False, "irLight"),
+        fill(True, "irLight"),
+        fill(True, "irLight"),
+        fill(True, "eventIntelligence"),
+        fill(True, "irLight"),
+    ):
+        await listener.deliver(message)
+    assert listener.events == [
+        {
+            "device_id": listener.device_id,
+            "channel": 1,
+            "setting": "night_fill_mode",
+            "value": mode,
+        }
+        for mode in ("off", "infrared", "smart", "infrared")
+    ]
+    assert not listener.raw
+
+
+async def test_wdr_level_reports(
+    listener: Listener, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deduplicate the full WDR observation, independent of legacy switch 604."""
+    monkeypatch.setattr(mqtt, "monotonic", lambda: 8.0)
+    listener.coordinator.data["CAM001"]["resourceInfos"] = [_video("1"), _video("2")]
+
+    def wdr(state: object, level: object, index: str = "1") -> dict[str, Any]:
+        return _feature(
+            "ImageBacklight",
+            "WDR",
+            {"hdrSwitchEnabled": state, "WDRLevel1": level, "extra": "PRIVATE"},
+            index,
+        )
+
+    for bad in (-1, 101, 0.0, "10", True, None, []):
+        await listener.deliver(wdr("open", bad))
+    for wrong in ("on", True, 1, None, {}):
+        await listener.deliver(wdr(wrong, 0))
+    for index in ("0", "2"):
+        await listener.deliver(wdr("open", 50, index))
+    await listener.deliver(
+        _feature("ImageBacklight", "WDR", {"hdrSwitchEnabled": "open"})
+    )
+    assert not listener.events
+    assert listener.coordinator.settings._refresh_cancel is None
+    for message in (
+        wdr("close", 0),
+        wdr("open", 0),
+        wdr("open", 0),
+        wdr("open", 50),
+        wdr("open", 100),
+        wdr("close", 100),
+    ):
+        await listener.deliver(message)
+    assert listener.events == [
+        {
+            "device_id": listener.device_id,
+            "channel": 1,
+            "setting": "iot_wdr",
+            "enabled": enabled,
+            "level": level,
+        }
+        for enabled, level in (
+            (False, 0),
+            (True, 0),
+            (True, 50),
+            (True, 100),
+            (False, 100),
+        )
+    ]
+    await listener.deliver(_report(key="switch_604", value=False))
+    assert listener.events[-1] == {
+        "device_id": listener.device_id,
+        "channel": 0,
+        "setting": "wdr",
+        "enabled": False,
+    }
+    assert not listener.raw
+
+
+async def test_v4_discovery_counts(hass: HomeAssistant, listener: Listener) -> None:
+    """Report fixed families and shapes only; never publish arbitrary payloads."""
+    for domain, key in (
+        ("BatteryMgr", "BatteryStatus"),
+        ("LaserMgr", "LaserSwitch"),
+        ("ObjectRemoval", "ObjectRemovalDetectionStatus"),
+        ("VideoIntercomTargetTracking", "TargetTrackingParams"),
+    ):
+        await listener.deliver(
+            _feature(domain, key, {"enabled": True, "text": "PRIVATE"})
+        )
+    for value in (True, 17, 0.5, "PRIVATE", None, ["PRIVATE"], {"PRIVATE": True}):
+        await listener.deliver(_feature("PRIVATE_DOMAIN", "BatteryStatus", value))
+    await listener.deliver(_report(key="PRIVATE", version="v3"))
+    await listener.deliver(
+        _report(deviceSerial="OTHER", version="v4", domain="PRIVATE")
+    )
+    snapshot = await hass.async_add_executor_job(listener.handler.get_diagnostics)
+    assert snapshot["unhandled_status_reports"] == 12
+    assert snapshot["unmapped_v4"] == {
+        "battery_status": 1,
+        "laser_switch": 1,
+        "object_removal": 1,
+        "intercom_target_tracking": 1,
+        "other_boolean": 1,
+        "other_number": 2,
+        "other_string": 1,
+        "other_null": 1,
+        "other_array": 1,
+        "other_object": 1,
+    }
+    await listener.deliver(_feature("PRIVATE", "new", True))
+    updated = await hass.async_add_executor_job(listener.handler.get_diagnostics)
+    assert updated["unmapped_v4"]["other_boolean"] == 2
+    assert snapshot["unmapped_v4"]["other_boolean"] == 1
+    assert not any(
+        s in json.dumps(updated)
+        for s in ("PRIVATE", "CAM001", "BatteryStatus", "LaserMgr")
+    )
+    assert not listener.events
+    assert listener.coordinator.settings._refresh_cancel is None
+    assert not listener.raw
+    assert listener.handler.last_notification is None
+
+
+async def test_ambiguous_indicator_modes(
+    hass: HomeAssistant, listener: Listener
+) -> None:
+    """Neither guessing the main light nor merging with switch 3 is safe."""
+    for value in (
+        {"enabled": True},
+        {"enabled": False, "mode": "PRIVATE"},
+        {"enabled": True, "mode": "NightMode"},
+        {"enabled": False, "mode": []},
+        {"enabled": False, "mode": None},
+        {"enabled": 1, "mode": "lightKeepOn"},
+        {"enabled": "false", "mode": "nightMode"},
+    ):
+        await listener.deliver(
+            _feature("IndicatorLight", "IndicatorLightCfg", value, "0")
+        )
+    assert not listener.events
+    assert listener.coordinator.settings._refresh_cancel is None
+    snapshot = await hass.async_add_executor_job(listener.handler.get_diagnostics)
+    assert snapshot["unhandled_status_reports"] == 7
+    assert "PRIVATE" not in json.dumps(snapshot)
+    await listener.deliver(_report(version="v3"))
+    assert [e["setting"] for e in listener.events] == ["status_led"]

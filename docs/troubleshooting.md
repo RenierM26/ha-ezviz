@@ -55,6 +55,15 @@ not contact EZVIZ or change the camera poll interval.
   match a supported setting, channel, version, domain or value shape. It
   counts reports, not unique settings. The counter resets with the handler;
   it stores no property names, values or payloads.
+  For v4 reports with a domain but no matching mapping (including an
+  unsupported channel or value format), `push.unmapped_v4` breaks down
+  counts by four fixed property labels: `battery_status`, `laser_switch`,
+  `object_removal`, and `intercom_target_tracking`. Other unmatched values
+  count only by JSON type: `other_object`, `other_array`, `other_boolean`,
+  `other_number`, `other_string` or `other_null`. Only nonzero counts appear.
+  A recognized mapping rejected later by the inventory check contributes
+  only to the overall total. These counts do not identify a camera, prove
+  a feature is enabled, trigger a refresh or fire an event.
 - **Push reconnect attempts** counts SDK connection attempts after the first,
   not HA's startup retries. Listener totals can reset on reload. A missing
   count is `unknown`, not zero.

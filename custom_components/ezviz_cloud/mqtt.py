@@ -29,7 +29,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import EzvizDataUpdateCoordinator
-from .device_status import SettingReport, setting_report
+from .device_status import SettingReport, setting_report, unmapped_v4_bucket
 from .workers import create_critical_task, create_executor_task
 
 _LOGGER = logging.getLogger(__name__)
@@ -70,8 +70,9 @@ class EzvizMqttHandler:
         self._fatal_failure_category: str | None = None
         self._stopping = asyncio.Event()
         self._unhandled_status_reports = 0
+        self._unmapped_v4: dict[str, int] = {}
         self._recent_reports: OrderedDict[
-            tuple[str, int, str], tuple[bool | str, float]
+            tuple[str, int, str], tuple[SettingReport, float]
         ] = OrderedDict()
 
     def async_start(self) -> None:
@@ -295,6 +296,8 @@ class EzvizMqttHandler:
         }
         if unhandled := self._unhandled_status_reports:
             result["unhandled_status_reports"] = unhandled
+        if self._unmapped_v4:
+            result["unmapped_v4"] = self._unmapped_v4.copy()
         if mqtt is None:
             result["state"] = "fatal" if self._fatal_error_type else "unavailable"
             result["fatal_error_type"] = self._fatal_error_type
@@ -323,7 +326,11 @@ class EzvizMqttHandler:
         return result
 
     def _handle_status(
-        self, serial: str, report: SettingReport | None, received: float
+        self,
+        serial: str,
+        report: SettingReport | None,
+        received: float,
+        bucket: str | None,
     ) -> None:
         """Route a validated camera report on the HA loop, never as an alarm."""
         if (
@@ -334,6 +341,8 @@ class EzvizMqttHandler:
             return
         if report is None or not report.matches_camera(self._coordinator.data[serial]):
             self._unhandled_status_reports += 1
+            if bucket is not None:
+                self._unmapped_v4[bucket] = self._unmapped_v4.get(bucket, 0) + 1
             return
 
         # Preserve the shared readback even if the device is not registered
@@ -352,24 +361,24 @@ class EzvizMqttHandler:
         previous = self._recent_reports.get(key)
         if (
             previous is not None
-            and previous[0] == report.value
+            and previous[0] == report
             and 0 <= received - previous[1] < _STATUS_WINDOW
         ):
             return
-        self._recent_reports[key] = report.value, received
+        self._recent_reports[key] = report, received
         self._recent_reports.move_to_end(key)
         if len(self._recent_reports) > _STATUS_CACHE_LIMIT:
             self._recent_reports.popitem(last=False)
         field = "enabled" if isinstance(report.value, bool) else "value"
-        self._hass.bus.async_fire(
-            "ezviz_device_status_event",
-            {
-                "device_id": device.id,
-                "channel": report.channel,
-                "setting": report.setting,
-                field: report.value,
-            },
-        )
+        payload = {
+            "device_id": device.id,
+            "channel": report.channel,
+            "setting": report.setting,
+            field: report.value,
+        }
+        if report.level is not None:
+            payload["level"] = report.level
+        self._hass.bus.async_fire("ezviz_device_status_event", payload)
 
     def _on_message(self, event: dict) -> None:
         """Handle incoming MQTT push message (called from MQTT thread)."""
@@ -386,11 +395,13 @@ class EzvizMqttHandler:
                 return
             status = normalize_device_status_event(event)
             if status is not None:
+                report = setting_report(status)
                 self._hass.loop.call_soon_threadsafe(
                     self._handle_status,
                     status.serial,
-                    setting_report(status),
+                    report,
                     monotonic(),
+                    unmapped_v4_bucket(status) if report is None else None,
                 )
             return
         serial = ext.get("device_serial")
